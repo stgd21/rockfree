@@ -1,0 +1,20 @@
+{
+  "name": "fretlab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node tests.mjs && node camera-tests.mjs && node song-data-tests.mjs && node technique-tests.mjs && node chord-display-tests.mjs && node view-tests.mjs && node highway-tests.mjs && node library-tests.mjs && node storage-tests.mjs && node pages-tests.mjs && node deck-tests.mjs && node arrangement-tests.mjs && node rig-tests.mjs && node profile-tests.mjs && node practice-tests.mjs",
+    "dev": "node serve.mjs"
+  },
+  "dependencies": {
+    "aes-js": "3.1.2",
+    "binary-parser": "2.2.1",
+    "fflate": "0.8.2",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {normalize} from './parser-test.mjs';
+import {MASK,noteData,bendAt,tailPoint} from './src/techniques.js';
+import {buildCameraPlan,cameraAt} from './src/camera-plan.js';
+for(const [flag,key]of [['HAMMER','hammer'],['PULL','pull'],['PALM_MUTE','palmMute'],['FRET_MUTE','fretMute'],['MUTE','fretMute'],['HARMONIC','harmonic'],['PINCH','pinch'],['TAP','tap'],['TREMOLO','tremolo'],['VIBRATO','vibrato'],['ACCENT','accent']])assert.equal(noteData({mask:MASK[flag]}).tech[key],true);
+assert.equal(noteData({mask:MASK.STRUM}).tech.fretMute,false);
+assert.equal(noteData({mask:0,tap:0}).tech.tap,false);
+assert.equal(noteData({mask:0}).slide,-1);
+const pre={time:10,string:2,fret:5,...noteData({sustain:2,bends:[{time:10,step:2},{time:11,step:2},{time:12,step:0}]})};
+assert.equal(bendAt(pre,0),2);assert.equal(bendAt(pre,1.5),1);assert.equal(bendAt(pre,2),0);
+const slide={time:0,string:0,fret:3,...noteData({slideTo:8,sustain:2,mask:MASK.SLIDE})};assert.equal(tailPoint(slide,2).x,5);assert.equal(tailPoint(slide,0).x,0);
+assert(tailPoint({...slide,slide:-1,slideUnpitchTo:10},2).taper<.02);
+const sng={levels:[{difficulty:0,notes:[{time:10,phraseIterationId:0,chordId:0,chordNoteId:0,sustain:2,mask:MASK.CHORD_NOTES|MASK.PALM_MUTE|MASK.STRUM}]}],phraseIterations:[{phraseId:0,startTime:0,nextPhraseTime:20}],phrases:[{maxDifficulty:0}],chordTemplates:[{frets:[3,5,-1,-1,-1,-1],fingers:[1,3,-1,-1,-1,-1],name:'G5'}],chordNotes:[{mask:[MASK.BEND|MASK.SUSTAIN,0,0,0,0,0],bends:[{count:2,bendValues:[{time:10,step:0},{time:12,step:2},{time:0,step:99}]}],slideTo:[-1,-1,-1,-1,-1,-1],slideUnpitchTo:[-1,-1,-1,-1,-1,-1]}],metadata:{songLength:20,tuning:[]},beats:[],sections:[]};
+const normalized=normalize(sng);assert.equal(normalized.notes.length,2);assert.equal(normalized.notes[0].bend,2);assert.equal(normalized.notes[1].bend,0);assert.equal(normalized.notes[0].sustain,2);assert.equal(normalized.notes[1].sustain,0);assert(normalized.notes.every(n=>n.tech.palmMute));assert.equal(normalized.notes[0].bends.length,2);assert.equal(normalized.notes[0].chordMask>>>0,(MASK.CHORD_NOTES|MASK.PALM_MUTE|MASK.STRUM)>>>0);
+const song={duration:32,phrases:[{time:0},{time:8},{time:16},{time:24}],notes:Array.from({length:32},(_,i)=>({time:i,fret:i<16?3:i<24?15:5,anchorFret:i<16?1:i<24?12:3,anchorWidth:4,sustain:1}))};
+const plan=buildCameraPlan(song);assert.equal(cameraAt(plan,1).center,cameraAt(plan,4).center);assert(cameraAt(plan,15).span>cameraAt(plan,10).span);
+let last=cameraAt(plan,0),maxCenterStep=0,maxSpanStep=0;
+for(let t=1/60;t<32;t+=1/60){const c=cameraAt(plan,t);maxCenterStep=Math.max(maxCenterStep,Math.abs(c.center-last.center));maxSpanStep=Math.max(maxSpanStep,Math.abs(c.span-last.span));assert(Number.isFinite(c.center)&&Number.isFinite(c.span));last=c;}
+assert(maxCenterStep<.2);assert(maxSpanStep<.5);assert.deepEqual(cameraAt(plan,18),cameraAt(plan,18));
+console.log('PASS: technique bits, sentinels, pre-bend/release, slide endpoints, unpitched taper, per-string chord data and padding, phrase camera continuity',{maxCenterStep,maxSpanStep});
