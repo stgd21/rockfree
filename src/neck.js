@@ -4,7 +4,7 @@ import {fretRow} from './highway-view.js';
 
 const dots=[3,5,7,9,12,15,17,19,21,24];
 
-export function neck(c,view,front,colors,active){
+export function neck(c,view,front,colors,active,capo=0){
  const {project:P,top,gap,width}=view;
  const start=P(.5,top+gap*.48,0),end=P(24.5,top+gap*.48,0);
  const bottom=P(12,0,0);
@@ -56,9 +56,9 @@ export function neck(c,view,front,colors,active){
   if(fret>24)break;
   const p=P(fret,...fretRow(gap));
   const focused=fret>=front.left&&fret<front.right;
-  if(focused||dots.includes(fret)||fret===1){
+  if(focused||dots.includes(fret)||fret===1||fret===capo){
    if(focused)glow(c,p.x,p.y,size*1.2,size*.78,'#f5992126');
-   label(c,String(fret),p.x,p.y,focused?size:size*.86,focused?'#ffc14e':'#4e9c9e');
+   label(c,String(fret),p.x,p.y,focused?size:size*.86,fret===capo?'#ffde9c':focused?'#ffc14e':'#4e9c9e');
   }
  }
  // The gold rails surround the current hand position.

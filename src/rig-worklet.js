@@ -1,6 +1,6 @@
 import {createChain} from './dsp/chain.js';
 
-class FretlabRig extends AudioWorkletProcessor{
+class RockfreeRig extends AudioWorkletProcessor{
  constructor(options){
   super();
   this.chain=createChain(sampleRate);
@@ -21,4 +21,4 @@ class FretlabRig extends AudioWorkletProcessor{
   return true;
  }
 }
-registerProcessor('fretlab-rig',FretlabRig);
+registerProcessor('rockfree-rig',RockfreeRig);

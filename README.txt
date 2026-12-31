@@ -1,9 +1,9 @@
-FRETLAB — browser guitar practice, early build
+ROCKFREE — browser guitar practice, early build
 
 
 Local start: run node serve.mjs from this folder, then open http://127.0.0.1:4173 in Chrome or Edge.
 
-Or double-click Start Fretlab.cmd (Node.js must be installed).
+Or double-click Start Rockfree.cmd (Node.js must be installed).
 
 
 1. Connect a Real Tone cable or audio interface and plug in your guitar.
@@ -36,15 +36,16 @@ song or artist within groups, or choose one tuning to filter the rack.
 
 Under Settings > Highway, choose Lead (default), Rhythm or Bass as your
 preferred arrangement. This browser remembers your choice. When you load
-a tape, Fretlab looks for that part in the selected tuning. Open file
+a tape, Rockfree looks for that part in the selected tuning. Open file
 searches all tunings for the song. Main parts take priority over alternates
-and bonus parts. If the preferred part is missing, Fretlab tries Lead,
+and bonus parts. If the preferred part is missing, Rockfree tries Lead,
 Rhythm and Bass in that order. The deck's Arrangement selector changes
 only the current song.
 
-The tape turns to show its album cover, then slides into the deck. The preview
-plays once, leaving the highway paused. Press Preview to replay it or Stop
-preview to silence it. Fretlab uses the embedded preview when available, with
+The tape starts moving while the song loads. Album art appears when ready.
+Once the tape lands and the clip is ready, the preview plays once, leaving
+the highway paused. Press Preview to replay it or Stop
+preview to silence it. Rockfree uses the embedded preview when available, with
 a short excerpt from the track as a fallback. Space starts the song or pauses
 it and opens the deck. Use the play key on touchscreens. Typing in search
 or editing settings keeps your keyboard input in the field.
@@ -54,7 +55,7 @@ Settings includes tape sounds, guitar input, spacing, loop and tab timing.
 If the browser blocks audio at first, click the page to enable sound.
 
 The clock to the left of the purple strip shows elapsed time and song length.
-Drag the strip to seek, including while browsing tapes. Double-click a phrase
+Drag inside the strip to seek, including while browsing tapes. Double-click a phrase
 to loop it. The loop start and end appear in blue below the clock. Drag
 either blue edge to adjust the range. The opposite edge stays fixed, even
 at the shortest length. Playback stays between the two handles. Escape
@@ -67,6 +68,47 @@ Changing the part in the pause menu keeps your place.
 The note spacing slider has a gold tick at the arrangement default.
 Each blue lane shift resets the fret numbers. Within a position, numbers wait three seconds before repeating, or five for a fret
 played in the last three attacks within 1.5 seconds. The foreground neck stays upright.
+
+NOTES, SPEED AND MASTERY
+
+Drag the top of one purple bar up or down to choose how many notes appear.
+The bar fills in proportion to the attacks shown. A chord counts once.
+Linked notes stay with the attack that starts them. At zero, the backing
+continues. Songs with difficulty levels favor the notes introduced first.
+For songs without those levels, Rockfree spreads attacks across the phrase.
+
+For short sections, open Notes and use the left and right buttons to pick
+a phrase. Drag the slider for a precise count. Full phrase restores that
+section. Reset all restores every phrase in this arrangement. On a focused
+bar edge, Up and Down adjust one attack and Left and Right switch phrases.
+Home hides the phrase, End restores it and Escape cancels a drag.
+
+Open Speed for presets, a slider and 5% adjustments between 5% and 200%.
+At 100% the original audio plays directly. Slower playback can introduce
+artifacts, especially near 5%. Previews and guitar monitoring stay at
+normal speed. Speed and phrase changes reset when the page reloads.
+
+If the part requires a capo, place it behind the fret shown in the header.
+A silver clamp marks it on the neck when that fret is in view. An open
+string is played against the capo. Numbered frets are absolute positions.
+
+Connect an instrument to score your playing. Rockfree compares input
+timing and pitch to the visible notes before adding its effects. On-time
+hits flash. A correct pick more than 155 ms and up to 280 ms after the
+target shows “late” and earns the same credit as an on-time hit. These
+windows stay the same in real time at all practice speeds. Follow any
+remaining tail. A wrong or unplayed note shows “miss”. Both labels use
+the string’s color. Hover over the counters to see late hits. The counters
+reset on seeks, loop repeats, and part changes. Chords and muted
+notes are estimates. The app does not score a technique's entire motion.
+
+Mastery is local to this browser, song and arrangement. It sums the best
+score for each phrase and divides by the full chart's scorable attacks.
+A chord earns credit for the fraction of its strings played. At 50% speed
+a hit earns half credit. Speeds above 100% earn no additional credit.
+Skipped and hidden notes earn nothing. Playing one phrase over and over
+cannot award credit for the rest of the song. Clearing site data removes
+mastery, and exporting settings excludes it.
 
 TONE CHAIN
 
@@ -87,8 +129,9 @@ edit. Closing without saving discards the draft. Resume to hear the tone
 at your playing position. For a single rig throughout the song, choose
 Manual. Save tone stores a named manual rig in this browser.
 
-Choose folder lets Fretlab read existing edits and save new ones beside
-the song, for example MySong.psarc.fretlab.json beside MySong.psarc.
+Choose folder lets Rockfree read existing edits and save new ones beside
+the song, for example MySong.psarc.rockfree.json beside MySong.psarc.
+Rockfree also reads older Fretlab tone files and settings exports.
 The original PSARC is never modified. Approve folder access when saving.
 If you used Open file, select the folder containing that file when asked.
 If writing is unavailable, browser storage can keep the edits. Use the
@@ -97,20 +140,20 @@ keep the JSON with the PSARC and open their folder on the other device.
 
 For a hardware pedalboard or amp simulator, turn on Use external rig
 in Settings. The selected input goes straight to the mic volume with
-Fretlab gain, effects and tone changes bypassed. The tuner stays active.
+Rockfree gain, effects and tone changes bypassed. The tuner stays active.
 This choice persists across reloads. Turn off Hear direct input if you
 already monitor through your interface.
 
 The 63 amp and preamp models, 83 pedals and 17 rack effects use per-device
 processing stages and parameter curves. Some bindings are inferred, and
-16 controls use Fretlab's own response. Imported studio delay settings are
+16 controls use Rockfree's own response. Imported studio delay settings are
 shown in real milliseconds. Saved manual times keep their original units.
-Fretlab uses fitted filters for 444 cabinet and mic combinations. The six
+Rockfree uses fitted filters for 444 cabinet and mic combinations. The six
 special playback devices use separate EQ models. The processing algorithms
 are independent approximations. Two rigs can sound different from the
 original even with the same knob settings.
 
-Fretlab saves the tape list and library links in this browser profile.
+Rockfree saves the tape list and library links in this browser profile.
 Chrome and Edge can reopen the folder or file when permission is still
 granted. Unchanged files reuse the saved tape index. Use Reconnect if
 prompted. In browsers without persistent file
@@ -128,7 +171,7 @@ data or closing a private session can remove saved links and settings.
 
 Song files stay in memory for playback. Song data provides the original
 package and decoded metadata. Use individual PSARCs up to 160 MB.
-Full difficulty is displayed. Scoring covers simple single notes only.
+Start at full difficulty. Adjust any purple bar for the current session.
 
 BUILD AND TEST
 

@@ -29,7 +29,7 @@ const song={
 };
 const parts=buildPhrases(song);
 assert.deepEqual(parts.map(p=>[p.time,p.end,p.count]),[[0,2,0],[2,5,2],[5,7,0],[7,9,2],[9,10,1],[10,12,0]]);
-assert(parts[1].height<parts[3].height);
+assert.deepEqual(parts.map(p=>p.height),[0,1,0,1,1,0],'full note sets fill their bars independently of the original level count');
 for(const t of [0,7,11,1,2,12,9,5.5,2.9,-1])assert.equal(indexAt(parts,t),parts.findLastIndex(p=>p.time<=t));
 assert.deepEqual(buildPhrases({duration:10,sections:[{time:0},{time:8}],notes:[]}).map(p=>p.time),[0,8]);
 

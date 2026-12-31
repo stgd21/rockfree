@@ -20,13 +20,13 @@ export function exportPreferences(store){
   const value=store.getItem(storageKey(key));
   settings[key]=values.includes(value)?value:values[0];
  }
- return {format:'fretlab-settings',version:1,settings,tones:readTones(store)};
+ return {format:'rockfree-settings',version:1,settings,tones:readTones(store)};
 }
 
 // An import only touches portable choices and adds presets. Local device
 // IDs, microphone access, gain, monitoring and library links stay put.
 export function importPreferences(data,store){
- if(data?.format!=='fretlab-settings'||data.version!==1||!data.settings||!Array.isArray(data.tones))throw Error('Invalid settings');
+ if(!['rockfree-settings','fretlab-settings'].includes(data?.format)||data.version!==1||!data.settings||!Array.isArray(data.tones))throw Error('Invalid settings');
  const writes=new Map();
  for(const [key,values] of Object.entries(portable)){
   const value=data.settings[key];

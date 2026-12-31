@@ -3,7 +3,11 @@ import {createHash} from 'node:crypto';
 import {readFile,readdir,writeFile} from 'node:fs/promises';
 import {siteRoot} from './site-root.mjs';
 const outdir=siteRoot;
-await build({entryPoints:['src/app.js','src/library-worker.js','src/song-worker.js','src/rig-worklet.js'],bundle:true,outdir,format:'iife',platform:'browser',target:'es2022',legalComments:'eof'});
+// Load the same local ES module from the page and the AudioWorklet.
+// This keeps the time stretcher optional for standard-speed playback.
+const stretch=await readFile('node_modules/signalsmith-stretch/SignalsmithStretch.mjs','utf8');
+await writeFile(outdir+'/stretch.js',stretch.replaceAll('\r\n','\n').replace(/[ \t]+$/gm,''));
+await build({entryPoints:['src/app.js','src/library-worker.js','src/song-worker.js','src/rig-worklet.js','src/pitch-worklet.js'],bundle:true,outdir,format:'iife',platform:'browser',target:'es2022',legalComments:'eof'});
 await build({entryPoints:['src/psarc.js'],bundle:true,outfile:'parser-test.mjs',format:'esm',platform:'node',target:'node22'});
 
 // A deployment can otherwise pair new HTML with stale cached JavaScript.

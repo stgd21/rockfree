@@ -2,13 +2,13 @@ import {songKey} from './arrangements.js';
 import {restoreRig,gearFor,slots} from './rig.js';
 import {storageKey} from './assets.js';
 
-const format='fretlab-song-tones';
+const format='rockfree-song-tones';
 const maxSize=8*1024*1024;
 const lower=s=>String(s??'').trim().toLowerCase();
 const object=x=>x&&typeof x==='object'&&!Array.isArray(x);
 const eventId=e=>JSON.stringify([e.part,e.tone,e.time]);
 export const toneKey=e=>lower(e.tone?.Key||e.key||e.tone?.Name);
-export const sidecarName=file=>file.name+'.fretlab.json';
+export const sidecarName=file=>file.name+'.rockfree.json';
 export const defaultFx=['0','55','0','280'];
 
 export function partId(song,arrangements){
@@ -53,7 +53,7 @@ function validate(row){
 export function decodeOverrides(text,archive){
  if(typeof text!=='string'||text.length>maxSize)throw Error('Invalid size');
  const data=JSON.parse(text);
- if(data?.format!==format||data.version!==1||data.archive!==archive||!Array.isArray(data.overrides))
+ if(![format,'fretlab-song-tones'].includes(data?.format)||data.version!==1||data.archive!==archive||!Array.isArray(data.overrides))
   throw Error('Unrecognized tone file');
  const rows=new Map();
  for(const item of data.overrides){
@@ -135,7 +135,9 @@ export async function openToneFile(entry,archive,{cache=toneCache(),host=globalT
  }
  try{
   if(directory)handle=await findFile(directory,name);
-  const sidecar=configFile||(handle&&await permitted(handle,'read',false)?await handle.getFile():null);
+  const legacy=directory&&!handle?await findFile(directory,file.name+'.fretlab.json'):null;
+  const readable=handle||legacy;
+  const sidecar=configFile||(readable&&await permitted(readable,'read',false)?await readable.getFile():null);
   if(sidecar){
    records=merge(await parse(sidecar,archive));
    // Keep the last disk copy available if this archive is later opened by
@@ -147,7 +149,7 @@ export async function openToneFile(entry,archive,{cache=toneCache(),host=globalT
    records=merge(new Map());
   }
   if(pending.size)message='Using edits saved in this browser.';
- }catch{warning='Cannot read the tone file. Fretlab will leave it intact.'}
+ }catch{warning='Cannot read the tone file. Rockfree will leave it intact.'}
 
  async function target(){
   let dir=directory;
@@ -162,7 +164,7 @@ export async function openToneFile(entry,archive,{cache=toneCache(),host=globalT
    // A standalone file grant cannot enumerate siblings. Ask for the
    // parent only on Save, and verify it contains that exact PSARC.
    if(!fileHandle||!host.showDirectoryPicker||configFile)return;
-   dir=await host.showDirectoryPicker({mode:'readwrite',startIn:fileHandle,id:'fretlab-tones'});
+   dir=await host.showDirectoryPicker({mode:'readwrite',startIn:fileHandle,id:'rockfree-tones'});
    const source=await dir.getFileHandle(file.name);
    if(!await fileHandle.isSameEntry(source))throw Error('Choose the folder containing this PSARC.');
   }
@@ -174,7 +176,7 @@ export async function openToneFile(entry,archive,{cache=toneCache(),host=globalT
   try{
    dest=await target();
    if(dest){
-    if(dest.name!==name||!dest.name.toLowerCase().endsWith('.psarc.fretlab.json')||
+    if(dest.name!==name||!dest.name.toLowerCase().endsWith('.psarc.rockfree.json')||
        (fileHandle&&await dest.isSameEntry?.(fileHandle)))throw Error('Incorrect file');
     const existing=await dest.getFile();
     if(existing.size)next=merge(await parse(existing,archive));

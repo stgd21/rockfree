@@ -29,7 +29,7 @@ assert.deepEqual(matches,[events[1],events[3]]);
 
 const file={name:'example_p.psarc',lastModified:15,size:210};
 const name=sidecarName(file);
-assert.equal(name,'example_p.psarc.fretlab.json');
+assert.equal(name,'example_p.psarc.rockfree.json');
 function cacheStore(){
  const files=new Map();
  return {read:k=>files.get(k),put:(k,v)=>files.set(k,v)};
@@ -48,6 +48,7 @@ function folder(){
   requestPermission:async options=>{asks++;assert.equal(options.mode,'readwrite');return mode},
   getFileHandle:async (n,{create=false}={})=>{
    if(n===file.name){assert(!create);return psarc}
+   if(n===file.name+'.fretlab.json')throw new DOMException('No file','NotFoundError');
    assert.equal(n,name);
    if(text===null&&!create)throw new DOMException('No file','NotFoundError');
    if(text==null)text='';
@@ -78,6 +79,22 @@ assert.throws(()=>decodeOverrides(disk.text,'different-archive'));
 assert.throws(()=>decodeOverrides(disk.text.replace('71','{}'),archive));
 assert(!disk.text.includes('example_p.psarc'));
 assert.equal((await open(entry,cacheStore())).records.size,1,'disk alone restores tone changes');
+// Prefer a Rockfree sidecar when present. Otherwise carry forward any
+// Fretlab overrides into the next save, leaving the old file untouched.
+const migration=folder(),oldText=disk.text.replace('rockfree-song-tones','fretlab-song-tones');
+const directory=migration.directory,getFile=directory.getFileHandle;
+directory.getFileHandle=async(n,options)=>{
+ if(n!==file.name+'.fretlab.json')return getFile(n,options);
+ assert.ok(!options?.create);
+ return {getFile:async()=>({size:oldText.length,text:async()=>oldText})};
+};
+const openMigrated=()=>open({directory,file},cacheStore());
+const legacy=await openMigrated();
+assert.equal(legacy.records.size,1);
+await legacy.save(rhythm,[events[0]],input);
+assert.equal(migration.writes,1);
+assert.equal(JSON.parse(migration.text).format,'rockfree-song-tones');
+assert.equal((await openMigrated()).records.size,2);
 await config.save(rhythm,[events[1]],{...input,rig:raw});
 await config.save(lead,matches,input);
 assert.equal(config.records.size,3);

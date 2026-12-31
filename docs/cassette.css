@@ -21,6 +21,12 @@
 .cover-square{position:relative;display:grid;place-items:center;overflow:hidden;width:162px;height:162px;border-radius:3px;background:radial-gradient(circle at 26% 25%,#f5be5a,transparent 48%),repeating-linear-gradient(-30deg,#a64120 0 10px,#da713c 11px 19px)}
 #highwayView .cover-square canvas{position:absolute;inset:0;width:100%;height:100%}
 #highwayView .cover-square canvas[hidden]{display:none}
+@media(prefers-reduced-motion:no-preference){
+ #highwayView .cover-square canvas:not([hidden]){animation:reveal-art .1s ease-out}
+ #deck.loading #loadedTape{animation:reading-tape .95s ease-in-out infinite alternate}
+}
+@keyframes reveal-art{from{opacity:0}}
+@keyframes reading-tape{from{opacity:.68}to{opacity:1;text-shadow:0 0 8px #ffb75d}}
 .cover-square b{font-size:85px;color:#fff5d9;text-shadow:0 3px #5e382c}
 .liner{min-width:0;align-self:stretch;display:flex;flex-direction:column;padding:4px 3px 2px}
 .liner strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:700 20px/1.24 'Segoe Print','Ink Free',cursive;letter-spacing:-.7px;color:#191f2a;transform:rotate(-2deg);padding:2px 0 4px}

@@ -2,7 +2,7 @@ import cabs from './cabinet-models.json' with {type:'json'};
 import {clamp,db,eq,highpass,clipper,nt,pass,filter} from './core.js';
 
 // Seven transfer families. The stage values describe gain, bias, model and
-// blend. The waveshapes themselves are Fretlab approximations. Soft/hard
+// blend. The waveshapes themselves are Rockfree approximations. Soft/hard
 // balance, sensitivity and asymmetry vary independently of the tone stack.
 const tubes={
  1:[.40,1.16,.32],4:[.08,.86,.20],5:[.02,.78,.17],6:[.29,1.09,.26],

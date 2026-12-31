@@ -82,7 +82,7 @@ export function mountAmps($,update,stopPreview){
  }
  // A row and its diamond audition exactly the same preset without seeking.
  function choose(i){
-  if(!song||!timeline(song)[i]||editing||$('deck').hidden||$('deck').inert)return;
+  if(!song||!timeline(song)[i]||editing||$('deck').hidden||$('deck').classList.contains('loading'))return;
   stopPreview();
   if(!external&&!followBox.checked)setMode(true);
   preview=i;
@@ -103,7 +103,7 @@ export function mountAmps($,update,stopPreview){
   $('trimGroup').hidden=external;
   $('directNotice').hidden=!external;
   $('deck').classList.toggle('direct-input',external);
-  for(const el of document.querySelectorAll('#deck .amp-panel,#deck .fx-panel'))el.inert=external;
+  for(const el of document.querySelectorAll('#deck .amp-panel,#deck .fx-panel'))el.inert=external||$('deck').classList.contains('loading');
   manualBox.disabled=external;
   if(song){
    if(!external&&!timeline(song).length&&manualPreset)restoreManual();
@@ -283,7 +283,7 @@ export function mountAmps($,update,stopPreview){
   connect(ctx,input,output){
    const config=patch();
    signature=JSON.stringify(config);
-   node=new AudioWorkletNode(ctx,'fretlab-rig',{
+   node=new AudioWorkletNode(ctx,'rockfree-rig',{
     numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:1,
     channelCountMode:'explicit',processorOptions:{patch:config}
    });

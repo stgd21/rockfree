@@ -34,6 +34,13 @@ export function createAudition(context,output,report){
   region=previewRegion(clip,backing,song);
   report(false,region);
  }
+ // An embedded clip can be ready well ahead of its full-length track.
+ // Keep the prior region available for recovery if the track fails.
+ function early(clip){
+  const prior=region;
+  set(clip);play();
+  return ()=>{stop();region=prior;report(false,region)};
+ }
  function play(){
   if(!region||active)return;
   const ctx=context(),now=ctx.currentTime;
@@ -55,7 +62,7 @@ export function createAudition(context,output,report){
  function remaining(){
   return active?Math.max(0,region.length-(context().currentTime-active.now)):0;
  }
- return {set,play,stop,remaining,toggle(){if(active)stop();else play()}};
+ return {set,play,stop,early,remaining,toggle(){if(active)stop();else play()}};
 }
 
 export function tapeSounds(ctx,enabled){

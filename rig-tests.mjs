@@ -181,7 +181,7 @@ assert(harmonicRatio('Amp_AT20',1)<.01);
 let Rig;
 vm.runInNewContext(readFileSync(siteRoot+'/rig-worklet.js','utf8'),{
  sampleRate:48000,AudioWorkletProcessor:class{constructor(){this.port={postMessage:x=>assert.fail(x.error)}}},
- registerProcessor:(name,p)=>{assert.equal(name,'fretlab-rig');Rig=p}
+ registerProcessor:(name,p)=>{assert.equal(name,'rockfree-rig');Rig=p}
 });
 const node=new Rig({processorOptions:{patch:cfg}});
 const dry=buf.subarray(0,128),out=[new Float32Array(128),new Float32Array(128)];

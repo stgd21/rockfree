@@ -64,6 +64,14 @@ assert.equal(reports.at(-1),true,'an older preview ending must leave the next cl
 sources[1].onended();assert.equal(player.remaining(),0);assert.equal(reports.at(-1),false);
 player.set(null,track,song);player.play();
 assert.deepEqual(sources[2].args,[13,41,24]);player.stop();
+const undo=player.early(clip);
+assert.deepEqual(sources[3].args,[13,0,28]);
+player.toggle();
+assert.equal(player.remaining(),0);
+undo();
+player.play();
+assert.deepEqual(sources[4].args,[13,41,24],'recover prior preview on a failed load');
+player.stop();
 
 for(const amp of ampDevices)for(const knob of amp.controls){
  assert.equal(dialValue(knob,knob.min),0);assert.equal(dialValue(knob,knob.max),10);

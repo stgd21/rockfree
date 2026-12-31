@@ -5,7 +5,7 @@ export function mountSongData(){
  const dialog=document.createElement('dialog');dialog.className='song-data-dialog';
  const title=document.createElement('h2');title.textContent='Song data';
  const summary=document.createElement('p'),coverage=document.createElement('p'),warnings=document.createElement('p');
- coverage.textContent='The full-difficulty highway uses the notes, techniques, hand shapes, anchors, phrases, beat timing and scroll density. Song presets switch the simulated amp, cabinet, microphone, pedals and rack effects. Other difficulties, lyrics, events and additional metadata remain in the song data.';
+ coverage.textContent='The highway uses the chart’s timing, notes, techniques, hand shapes, anchors, capo and scroll density. Practice mode uses the available difficulty levels to prioritize notes. Song presets control the amp and effects. Export retains all levels, lyrics, events and additional metadata.';
  const original=document.createElement('button');original.textContent='Download original PSARC';
  const decoded=document.createElement('button');decoded.textContent='Export decoded song data';decoded.className='secondary';
  const close=document.createElement('button');close.className='close';close.textContent='×';close.setAttribute('aria-label','Close song data');close.onclick=()=>dialog.close();

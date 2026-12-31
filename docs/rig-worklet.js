@@ -1808,7 +1808,7 @@
   }
 
   // src/rig-worklet.js
-  var FretlabRig = class extends AudioWorkletProcessor {
+  var RockfreeRig = class extends AudioWorkletProcessor {
     constructor(options) {
       super();
       this.chain = createChain(sampleRate);
@@ -1834,5 +1834,5 @@
       return true;
     }
   };
-  registerProcessor("fretlab-rig", FretlabRig);
+  registerProcessor("rockfree-rig", RockfreeRig);
 })();

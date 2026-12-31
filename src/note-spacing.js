@@ -1,6 +1,6 @@
 // The manifest's 20-entry DynamicVisualDensity table controls scroll density.
-// We render full difficulty, so use its final valid value. Retain the full table
-// on the arrangement for future dynamic-difficulty playback.
+// Keep spacing independent of the user's per-phrase practice cuts so the
+// highway doesn't accelerate and decelerate between edited phrases.
 export function authoredDensity(values){
  if(!Array.isArray(values))return null;
  for(let i=values.length-1;i>=0;i--)if(typeof values[i]==='number'&&Number.isFinite(values[i])&&values[i]>=.5&&values[i]<=5)return values[i];

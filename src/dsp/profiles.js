@@ -30,7 +30,7 @@ export function curveValue(c,x){
  return c[1]===2?10**y:y;
 }
 
-// A small number of Fretlab controls have different units from their
+// A small number of Rockfree controls have different units from their
 // underlying curve axes. Keep saved/legacy rig values in their own units.
 function axis(key,name,x){
  if(key==='Bass_Amp_HT400B'&&/^(Bass|Mid|Treble)$/.test(name))return (x+12)*100/24;

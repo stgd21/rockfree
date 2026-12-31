@@ -24,7 +24,7 @@ export async function indexSongs(source,selection,progress,force=false){
   if(source.kind==='directory')await collect(source.handle,files,()=>skipped++);
   else files.push({file:await source.handle.getFile(),fileHandle:source.handle,path:source.name});
  }
- const configs=new Map(files.filter(({file})=>/\.psarc\.fretlab\.json$/i.test(file.name)).map(({file,path})=>[path,file]));
+ const configs=new Map(files.filter(({file})=>/\.psarc\.(?:rockfree|fretlab)\.json$/i.test(file.name)).map(({file,path})=>[path,file]));
  const queue=files.filter(({file})=>isSong(file.name)&&file.size<=160*1024*1024);
  queue.sort((a,b)=>Number(/_m\.psarc$/i.test(a.file.name))-Number(/_m\.psarc$/i.test(b.file.name)));
  const cache=new Map(),songs=[];
@@ -41,7 +41,7 @@ export async function indexSongs(source,selection,progress,force=false){
    const fileStamp=stamp(file,path);
    // These capabilities belong to this scan only. Never serialize a whole
    // file or duplicate parent directory handles in the tape index.
-   const location={file,directory,fileHandle,configFile:configs.get(path+'.fretlab.json')};
+   const location={file,directory,fileHandle,configFile:configs.get(path+'.rockfree.json')||configs.get(path+'.fretlab.json')};
    if(cache.has(fileStamp)){
     for(const row of cache.get(fileStamp))songs.push({...row,...location,needsCover:!row.cover});
     continue;

@@ -36,11 +36,9 @@ export function buildPhrases(song) {
   cursor=end;
  }
  insert(cursor,duration,0,true);
- const max=segments.reduce((m,s)=>Math.max(m,s.difficulty),0);
- const rate=segments.reduce((m,s)=>Math.max(m,s.count/(s.end-s.time)),.001);
  for(const s of segments){
-  const ratio=max?s.difficulty/max:s.count/(s.end-s.time)/rate;
-  s.height=s.count ? .38+.62*Math.sqrt(ratio):.16;
+  s.kept=s.count;
+  s.height=s.count?1:0;
  }
  return segments;
 }

@@ -6,7 +6,7 @@ export function mountLocalData(panel,$){
  details.innerHTML='<summary>Library &amp; settings</summary>'+
   '<p>Your tapes and settings stay in this browser profile. Reconnect if your browser asks for access again.</p>'+
   '<div id="localSources"></div><p id="localStatus" role="status"></p>'+
-  '<h3>Move settings</h3><p>Transfer manual tones, preferred arrangement, sort order and tape sounds. Import keeps existing tones with the same name. Keep each song’s .fretlab.json file with its PSARC and choose the folder on the new site.</p>'+
+  '<h3>Move settings</h3><p>Transfer manual tones, preferred arrangement, sort order and tape sounds. Import keeps existing tones with the same name. Keep each song’s .rockfree.json file with its PSARC and choose the folder on the new site.</p>'+
   '<div class="data-actions"><button type="button" id="exportSettings">Export settings</button><button type="button" id="importSettings">Import settings</button></div>'+
   '<input id="settingsFile" type="file" accept=".json,application/json" hidden><p id="transferStatus" role="status"></p>';
  panel.append(details);
@@ -16,7 +16,7 @@ export function mountLocalData(panel,$){
    const json=JSON.stringify(exportPreferences(localStorage),null,2);
    const url=URL.createObjectURL(new Blob([json],{type:'application/json'}));
    const a=document.createElement('a');
-   a.href=url;a.download='Fretlab-settings.json';a.click();
+   a.href=url;a.download='Rockfree-settings.json';a.click();
    setTimeout(()=>URL.revokeObjectURL(url),30000);
    message.textContent='Exported settings and tones. Song files and device details stay here.';
   }catch{message.textContent='Could not read settings. Check browser storage.'}
@@ -28,8 +28,8 @@ export function mountLocalData(panel,$){
   try{
    if(selected.size>8*1024*1024)throw Error();
    const count=importPreferences(JSON.parse(await selected.text()),localStorage);
-   message.textContent='Imported settings and '+count+(count===1?' new tone.':' new tones.')+' Reload Fretlab when ready to apply them.';
-  }catch{message.textContent='Could not import. Choose a Fretlab settings export and make sure browser storage is available.'}
+   message.textContent='Imported settings and '+count+(count===1?' new tone.':' new tones.')+' Reload Rockfree when ready to apply them.';
+  }catch{message.textContent='Could not import. Choose a Rockfree settings export and make sure browser storage is available.'}
  };
  return (sources,{busy,storageOK,reconnect,forget})=>{
   list.replaceChildren();

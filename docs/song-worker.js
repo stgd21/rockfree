@@ -1008,6 +1008,30 @@
       return null;
     }
   }
+  function rgb565(c) {
+    return [(c >> 11) * 255 / 31, (c >> 5 & 63) * 255 / 63, (c & 31) * 255 / 31, 255];
+  }
+  function decodeCover(data) {
+    if (!data || data.length < 128) return;
+    const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    if (v.getUint32(0) !== 1145328416 || v.getUint32(84) !== 1146639409) return;
+    const width = v.getUint32(16, true), height = v.getUint32(12, true);
+    if (!width || !height || width > 1024 || height > 1024 || width % 4 || height % 4 || 128 + width * height / 2 > data.length) return;
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    let p = 128;
+    for (let y = 0; y < height; y += 4) for (let x = 0; x < width; x += 4, p += 8) {
+      const a = v.getUint16(p, true), b = v.getUint16(p + 2, true);
+      const hi = rgb565(a), lo = rgb565(b);
+      const mix = (t) => hi.map((c, i) => c * (1 - t) + lo[i] * t);
+      const palette = [hi, lo, a > b ? mix(1 / 3) : mix(0.5), a > b ? mix(2 / 3) : [0, 0, 0, 0]];
+      let indices = v.getUint32(p + 4, true);
+      for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
+        pixels.set(palette[indices & 3], 4 * ((y + j) * width + x + i));
+        indices >>>= 2;
+      }
+    }
+    return { width, height, pixels };
+  }
 
   // node_modules/.pnpm/binary-parser@2.2.1/node_modules/binary-parser/dist/esm/binary_parser.mjs
   var Context = class {
@@ -2660,15 +2684,25 @@
   }
 
   // src/song-worker.js
+  function tapeLabel(cover, part) {
+    const art = decodeCover(cover);
+    const tape = { title: part?.title, artist: part?.artist, album: part?.source.attributes.AlbumName, art };
+    self.postMessage({ tape }, art ? [art.pixels.buffer] : []);
+    return !!art;
+  }
   self.onmessage = async ({ data }) => {
     try {
-      const digest = crypto.subtle.digest("SHA-256", data.bytes || data);
-      const song = loadSong(new Uint8Array(data.bytes || data), { requireBacking: true, key: data.key });
+      const reading = data.file?.arrayBuffer();
+      const painted = data.cover && tapeLabel(data.cover);
+      const bytes = reading ? await reading : data.bytes || data;
+      const digest = crypto.subtle.digest("SHA-256", bytes);
+      const song = loadSong(new Uint8Array(bytes), { requireBacking: true, key: data.key });
       alignDurations(song.arrangements);
       const key = data.key || songKey(song.arrangements[0]);
+      if (!painted) tapeLabel(song.cover, song.arrangements.find((a) => songKey(a) === key));
       const views = song.arrangements.map((a) => songKey(a) === key ? prepareView(a) : null);
       const transfer = views.filter(Boolean).map((view2) => view2.plan.buffer);
-      for (const bytes of [song.wem, song.previewWem, song.cover]) if (bytes) transfer.push(bytes.buffer);
+      for (const bytes2 of [song.wem, song.previewWem, song.cover]) if (bytes2) transfer.push(bytes2.buffer);
       const archive = Array.from(new Uint8Array(await digest), (b) => b.toString(16).padStart(2, "0")).join("");
       self.postMessage({ song, views, archive }, transfer);
     } catch (e) {

@@ -4,11 +4,13 @@ import {noteSpacing} from './note-spacing.js';
 import {tailPoint,techniques} from './techniques.js';
 import {cameraAt} from './camera-plan.js';
 import {prepareView} from './arrangements.js';
+import {practiceView} from './difficulty.js';
 import {focusAt} from './focus.js';
 import {indexAt} from './phrase-map.js';
 import {createStage} from './stage-art.js';
 import {clamp,gradient,line,glow,label,overlap,path} from './paint.js';
 import {neck} from './neck.js';
+import {drawCapo,playFeedback} from './fret-feedback.js';
 import {road} from './road.js';
 import {face,chordPanel,drawTail} from './notes-art.js';
 
@@ -24,7 +26,7 @@ function projection(camera,width,height){
           y:height*.5*(1-(m[1]*x+m[5]*y+m[9]*z+m[13])*d)};
  };
 }
-function noteItem(n,index,view,focus,hits){
+function noteItem(n,index,view,focus,resolved){
  const {project:P,time,speed,horizon,gap}=view;
  const f=focusAt(focus,n.time),center=(f.left+f.right)/2,span=f.right-f.left;
  const dt=n.time-time,z=-Math.max(0,dt)*speed;
@@ -35,8 +37,9 @@ function noteItem(n,index,view,focus,hits){
  const h=n.fret?clamp(w*.47,3,Math.max(4,(p.y-P(x,y+gap,z).y)*.81)):clamp(step*.046,1.45,8);
  const angle=Math.atan2(right.y-p.y,right.x-p.x);
  const alpha=clamp((horizon-dt)/(.16*horizon),0,1);
- return {n,index,dt,p,x,y,z,step,w,h,angle,alpha,center,span,f,tech,
-         color:STRING_COLORS[n.string],hit:hits.has(index),head:dt>=-.04&&!n.chordRepeat&&!tech.linked};
+ const done=resolved.has(n.originalIndex??index);
+ return {n,index,dt,p,x,y,z,step,w,h,angle,alpha,center,span,f,tech,done,
+         color:STRING_COLORS[n.string],head:!done&&dt>=-.04&&!n.chordRepeat&&!tech.linked};
 }
 
 function drawHand(c,view,shape,focus){
@@ -168,11 +171,14 @@ export function createHighway(canvas){
  const stage=createStage();
  const views=new WeakMap();
  function prepare(a,data){
-  if(!views.has(a))views.set(a,data||prepareView(a));
+  if(!views.has(a))views.set(a,data||(a.originalChart?practiceView(a,prepare(a.originalChart)):prepareView(a)));
   return views.get(a);
  }
  let song,focus,plan,cues,maxSustain,mode='song',dirty=true,lastTime,lastHits,lastRevision=0,lastSignal;
- function render(next,time,hits=new Set(),signal=null){
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+ const empty=new Set();
+ let activeEffects=false;
+ function render(next,time,feedback=null,signal=null){
   const width=canvas.clientWidth,height=canvas.clientHeight;
   if(!(width>0&&height>0))return;
   const ratio=Math.min(devicePixelRatio||1,2,Math.sqrt(5300000/(width*height)));
@@ -187,7 +193,9 @@ export function createHighway(canvas){
    dirty=true;
   }
   const revision=signal?.revision??0;
-  if(!dirty&&lastTime===time&&lastHits===hits.size&&lastSignal===signal&&lastRevision===revision)return;
+  const hits=feedback?.resolved??empty,serial=feedback?.serial??0;
+  if(!dirty&&!activeEffects&&!feedback?.effects.length&&lastTime===time&&lastHits===serial&&lastSignal===signal&&lastRevision===revision)return;
+  activeEffects=!!feedback?.effects.length;
   dirty=true;
   camera.aspect=width/height;
   const framing=cameraAt(plan,time);
@@ -200,15 +208,16 @@ export function createHighway(canvas){
   stage(c,width,height,signal);
   const front=road(c,view,song,focus);
   const items=[],active=new Set(),targets=new Map();
+  const late=feedback?.late??.16;
   const notes=song.notes;
-  for(let i=Math.max(0,indexAt(notes,time-maxSustain-.2));i<notes.length;i++){
+  for(let i=Math.max(0,indexAt(notes,time-maxSustain-late));i<notes.length;i++){
    const n=notes[i],dt=n.time-time;
    if(dt>=horizon)break;
-   if(dt<-.17&&dt+(n.sustain||0)<=0)continue;
+   if(dt< -Math.max(.04,late)&&dt+(n.sustain||0)<=0)continue;
    const item=noteItem(n,i,view,focus,hits);
    items.push(item);
-   if(n.chordRepeat||item.tech.linked)continue;
-   if(dt>=-.16&&dt<.29){
+   if(item.done||n.chordRepeat||item.tech.linked)continue;
+   if(dt>=-late&&dt<.29){
     const key=n.string+'-'+n.fret;
     if(!targets.has(key)||Math.abs(targets.get(key).dt)>Math.abs(dt))targets.set(key,item);
     if(dt<=.065)active.add(n.string);
@@ -220,19 +229,22 @@ export function createHighway(canvas){
    drawHand(c,view,shape,focus);
   }
   fretNumbers(c,view,items,cues);
-  neck(c,view,front,STRING_COLORS,active);
+  neck(c,view,front,STRING_COLORS,active,song.capo);
+  drawCapo(c,view,song.capo);
   // Composite from the far end toward the bridge. Within a chord the
   // backing panel sits behind the tails, posts and individual faces.
   for(let end=items.length;end>0;){
    let start=end-1;
    while(start>0&&items[start-1].n.time===items[end-1].n.time)start--;
    const group=items.slice(start,end),first=group[0];
-   if(first.n.chord&&first.dt>=0){
+   if(first.n.chord&&first.dt>=0&&group.some(item=>!item.done)){
     c.save();c.globalAlpha=first.alpha;
     chordPanel(c,view,first.f,first.z,first.n.chordRepeat,first.tech);
     c.restore();
    }
-   for(const item of group)drawTail(c,view,item);
+   // The head clears when played. Keep the path of a sustain, bend
+   // or slide visible so the player can still follow it to the end.
+   for(const item of group)if(!item.done||feedback?.held.has(item.n.originalIndex??item.index))drawTail(c,view,item);
    stems(c,view,group);
    for(const item of group)if(item.head)face(c,item);
    end=start;
@@ -242,14 +254,15 @@ export function createHighway(canvas){
    const {n,x,y,dt,hit,color,span}=item;
    const p=project(x,y,0),right=project(x+.5,y,0);
    const step=(right.x-p.x)*2;
-   const alpha=clamp(1-Math.abs(dt)/(dt<0 ? .16 : .29),0,1);
+   const alpha=clamp(1-Math.abs(dt)/(dt<0 ? late : .29),0,1);
    const size=n.fret?step*.61:step*(span-.13);
    const hh=n.fret?clamp(size*.47,3,(p.y-project(x,y+gap,0).y)*.81):clamp(step*.046,1.45,8);
    if(Math.abs(dt)<.065||hit)glow(c,p.x,p.y,size*.86,hh*1.6,hit?'#fffadc9f':color+'57');
    face(c,{...item,p,w:size,h:hh,alpha},true);
   }
+  playFeedback(c,view,focus,STRING_COLORS,feedback,reduced.matches);
   lastSignal=signal;lastRevision=revision;
-  lastHits=hits.size;lastTime=time;dirty=false;
+  lastHits=serial;lastTime=time;dirty=false;
  }
  return {render,prepare,setSpacing(value){mode=value;dirty=true}};
 }

@@ -1,6 +1,7 @@
 import {bindLoopEdges,loopStamp,validLoop} from './loop-edges.js';
 import {bindScrubber} from './scrub.js';
 import {buildPhrases,indexAt} from './phrase-map.js';
+import {phraseControls} from './phrase-controls.js';
 const limit=(t,end)=>Math.max(0,Math.min(end,t));
 const percent=x=>100*x+'%';
 const label=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
@@ -35,7 +36,7 @@ export function mountPhraseStrip($,actions){
  track.setAttribute('aria-describedby','phraseHelp');
  const help=element('span','sr-only',hud);
  help.id='phraseHelp';
- help.textContent='Drag to scrub. Arrow keys seek one second. Page Up and Page Down move between phrases. Double-click or press L to loop the current phrase. Drag the blue handles to resize. With a handle focused, use arrow keys for tenths of a second, or Shift and arrows for seconds.';
+ help.textContent='Drag the upper edge of a purple bar to adjust notes. On the edge, Up and Down change note count, Left and Right select a phrase. Drag the body to scrub. Arrow keys on the timeline seek one second. Page Up and Page Down move between phrases. Double-click or press L to loop. Drag the blue handles to resize.';
  let bars=element('div','phrase-bars',track);
  const loop=element('div','phrase-loop',track);
  let markers=element('div','tone-marks',rail);
@@ -48,20 +49,22 @@ export function mountPhraseStrip($,actions){
  const repeat=element('button','loop-phrase',row);
  repeat.type='button';repeat.id='loopPhrase';
  repeat.title='Loop the phrase under the playhead';
+ const density=actions.chart?phraseControls(rail,row,{...actions,blocked:()=>editing()},help,showTip,()=>hideTip()):null;
+ actions.speedControls?.(row);
  const tone=element('div','tone-cue',row);
  tone.id='toneCue';tone.setAttribute('role','status');
  const amp=element('span','tone-amp',tone);
  const preset=element('span','tone-preset',tone);
  let song,phrases=[],events=[],duration=0,current=-1,active,time=-1,loopKey='',flash,highlight=-1;
  const hideTip=()=>{tip.hidden=true};
- const scrub=bindScrubber($,track,{...actions,ready:()=>actions.ready()&&!edges.active()},target,preview,hideTip);
- const edges=bindLoopEdges($,rail,actions,scrub,updateLoop,showTip,hideTip);
- const editing=()=>scrub.active()||edges.active();
+ const scrub=bindScrubber($,track,{...actions,ready:()=>actions.ready()&&!edges.active()&&!density?.active()},target,preview,hideTip);
+ const edges=bindLoopEdges($,rail,actions,{active:()=>scrub.active()||density?.active()},updateLoop,showTip,hideTip);
+ const editing=()=>scrub.active()||edges.active()||!!density?.active();
  const prepared=new WeakMap();
  function prepare(song,events){
   const duration=song.duration,prior=prepared.get(song);
   if(prior?.duration===duration&&prior.events===events)return prior;
-  const phrases=buildPhrases(song);
+  const phrases=actions.chart?.(song).phrases??buildPhrases(song);
   const bars=document.createElement('div'),markers=document.createElement('div');
   bars.className='phrase-bars';markers.className='tone-marks';
   bars.setAttribute('aria-hidden','true');
@@ -112,6 +115,7 @@ export function mountPhraseStrip($,actions){
   const data=prepare(next,timeline);
   bars.replaceWith(data.bars);markers.replaceWith(data.markers);
   ({bars,markers,phrases,events}=data);
+  if(density)density.mount(actions.chart(song));
   track.setAttribute('aria-valuemax',String(duration));
  }
  function showTone(t){
@@ -165,6 +169,7 @@ export function mountPhraseStrip($,actions){
   time=sample;
   const index=indexAt(phrases,time);
   if(index!==current){
+   density?.follow(index);
    // Remove the previous inline percentage before CSS takes over for
    // past/future phrases. A jump can cross many segments in either direction.
    if(phrases[current])phrases[current].node.style.removeProperty('--passed');
@@ -228,5 +233,5 @@ export function mountPhraseStrip($,actions){
    scrub.seek(limit(keys[e.key],duration));
   }
  };
- return {prepare,draw,cancel(){edges.cancel();scrub.cancel()},scrubbing:editing};
+ return {prepare,draw,closeControls(){density?.close()},cancel(){density?.cancel();edges.cancel();scrub.cancel()},scrubbing:editing};
 }

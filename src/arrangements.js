@@ -11,7 +11,7 @@ export const arrangementRoles=['Lead','Rhythm','Bass'];
 
 // An arrangement name describes the chart. The path flags describe
 // which instrument/role it belongs to, including charts named Combo.
-function arrangementPaths(a){
+export function arrangementPaths(a){
  const attr=a.source?.attributes||{},p=attr.ArrangementProperties||{};
  const flags=arrangementRoles.filter(path=>Number(p['path'+path])===1);
  if(flags.length)return flags;

@@ -34,8 +34,7 @@ export function decodeCover(data){
  return {width,height,pixels};
 }
 
-export function putCover(canvas,bytes){
- const art=decodeCover(bytes);
+export function putCover(canvas,art){
  canvas.hidden=!art;
  if(!art)return;
  canvas.width=art.width;canvas.height=art.height;

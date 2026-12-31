@@ -407,10 +407,10 @@
       const value = store.getItem(storageKey(key));
       settings[key] = values.includes(value) ? value : values[0];
     }
-    return { format: "fretlab-settings", version: 1, settings, tones: readTones(store) };
+    return { format: "rockfree-settings", version: 1, settings, tones: readTones(store) };
   }
   function importPreferences(data, store) {
-    if (data?.format !== "fretlab-settings" || data.version !== 1 || !data.settings || !Array.isArray(data.tones)) throw Error("Invalid settings");
+    if (!["rockfree-settings", "fretlab-settings"].includes(data?.format) || data.version !== 1 || !data.settings || !Array.isArray(data.tones)) throw Error("Invalid settings");
     const writes = /* @__PURE__ */ new Map();
     for (const [key, values] of Object.entries(portable)) {
       const value = data.settings[key];
@@ -502,6 +502,16 @@
       region = previewRegion(clip, backing, song);
       report(false, region);
     }
+    function early(clip) {
+      const prior = region;
+      set(clip);
+      play();
+      return () => {
+        stop();
+        region = prior;
+        report(false, region);
+      };
+    }
     function play() {
       if (!region || active) return;
       const ctx2 = context2(), now = ctx2.currentTime;
@@ -530,7 +540,7 @@
     function remaining() {
       return active ? Math.max(0, region.length - (context2().currentTime - active.now)) : 0;
     }
-    return { set, play, stop, remaining, toggle() {
+    return { set, play, stop, early, remaining, toggle() {
       if (active) stop();
       else play();
     } };
@@ -544,11 +554,11 @@
       }).catch(() => {
       });
     }
-    function play(kind, level, rate) {
+    function play(kind, level, rate2) {
       if (!enabled() || !clips[kind] || ctx2.state !== "running") return;
       const node2 = ctx2.createBufferSource(), volume = ctx2.createGain();
       node2.buffer = clips[kind];
-      node2.playbackRate.value = rate;
+      node2.playbackRate.value = rate2;
       volume.gain.value = level;
       node2.connect(volume);
       volume.connect(ctx2.destination);
@@ -571,32 +581,7 @@
   }
 
   // src/cover.js
-  function rgb565(c) {
-    return [(c >> 11) * 255 / 31, (c >> 5 & 63) * 255 / 63, (c & 31) * 255 / 31, 255];
-  }
-  function decodeCover(data) {
-    if (!data || data.length < 128) return;
-    const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
-    if (v.getUint32(0) !== 1145328416 || v.getUint32(84) !== 1146639409) return;
-    const width = v.getUint32(16, true), height = v.getUint32(12, true);
-    if (!width || !height || width > 1024 || height > 1024 || width % 4 || height % 4 || 128 + width * height / 2 > data.length) return;
-    const pixels = new Uint8ClampedArray(width * height * 4);
-    let p = 128;
-    for (let y = 0; y < height; y += 4) for (let x = 0; x < width; x += 4, p += 8) {
-      const a = v.getUint16(p, true), b = v.getUint16(p + 2, true);
-      const hi = rgb565(a), lo = rgb565(b);
-      const mix = (t) => hi.map((c, i) => c * (1 - t) + lo[i] * t);
-      const palette2 = [hi, lo, a > b ? mix(1 / 3) : mix(0.5), a > b ? mix(2 / 3) : [0, 0, 0, 0]];
-      let indices = v.getUint32(p + 4, true);
-      for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
-        pixels.set(palette2[indices & 3], 4 * ((y + j) * width + x + i));
-        indices >>>= 2;
-      }
-    }
-    return { width, height, pixels };
-  }
-  function putCover(canvas, bytes) {
-    const art = decodeCover(bytes);
+  function putCover(canvas, art) {
     canvas.hidden = !art;
     if (!art) return;
     canvas.width = art.width;
@@ -605,10 +590,10 @@
   }
 
   // src/tape-motion.js
-  async function insertTape(stage, song, button2, mouth, latch) {
+  function insertTape(stage, song, button2, mouth, latch, origin) {
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const base = stage.getBoundingClientRect(), to = mouth.getBoundingClientRect();
-    const source2 = button2?.getBoundingClientRect() || to;
+    const source2 = origin || button2?.getBoundingClientRect() || to;
     const width = 400, thick = 53, depth = 252;
     const w = base.width, h = base.height;
     const scene = document.createElement("div");
@@ -621,13 +606,20 @@
     body.style.setProperty("--depth", depth + "px");
     const ink = button2?.style.getPropertyValue("--ink") || "#c74425";
     body.style.setProperty("--ink", ink);
-    for (const [selector2, value] of [["strong", song.title], ["small", song.artist], ["span", song.album || "Fretlab"]]) {
-      body.querySelector(".liner " + selector2).textContent = value || "";
-    }
-    putCover(body.querySelector("canvas"), song.cover);
     spine.innerHTML = "<i></i><span><strong></strong><small></small></span><b></b><i></i>";
-    spine.querySelector("strong").textContent = song.title;
-    spine.querySelector("small").textContent = song.artist || "";
+    const canvas = body.querySelector("canvas");
+    canvas.hidden = true;
+    let ended = false;
+    function update({ title: title2, artist, album, art }) {
+      if (ended) return;
+      for (const [selector2, value] of [["strong", title2], ["small", artist], ["span", album]]) {
+        if (value == null) continue;
+        body.querySelector(".liner " + selector2).textContent = value;
+        if (selector2 !== "span") spine.querySelector(selector2).textContent = value;
+      }
+      if (art) putCover(canvas, art);
+    }
+    update({ ...song, album: song.album || "Rockfree" });
     const cx = (r) => r.left - base.left + r.width / 2, cy = (r) => r.top - base.top + r.height / 2;
     const sx = button2 ? cx(source2) : w * 0.2, sy = button2 ? cy(source2) : h * 0.48, ex = cx(to), ey = cy(to);
     const big = Math.min(1.23, w / 505, h / 370), small = Math.min(to.width * 0.965 / width, to.height * 0.98 / thick);
@@ -636,13 +628,13 @@
     const pose = (x, y, scale2, rx = 0, ry = 0, rz = 0) => "translate3d(" + (x - width / 2) + "px," + (y - thick / 2) + "px,0) perspective(1450px) scale(" + scale2 + ") translateZ(" + -depth / 2 + "px) rotateZ(" + rz + "deg) rotateY(" + ry + "deg) rotateX(" + rx + "deg)";
     stage.append(scene);
     if (button2) button2.style.visibility = "hidden";
-    const total = reduced ? 240 : 1960;
+    const total = reduced ? 240 : 1750;
     const frames = reduced ? [
       { transform: pose(midX, midY, big, -87) },
       { transform: pose(midX, midY, big, -87) }
     ] : [
       { transform: pose(sx, sy, start), easing: "ease-out" },
-      { transform: pose(sx + (midX - sx) * 0.12, sy + (midY - sy) * 0.18, start * 1.06, -14, 9, -2), offset: 0.12, easing: "cubic-bezier(.34,.03,.12,1)" },
+      { transform: pose(sx + (midX - sx) * 0.15, sy + (midY - sy) * 0.18, start * 1.08, -16, 9, -2), offset: 0.1, easing: "cubic-bezier(.34,.03,.12,1)" },
       { transform: pose(midX - 12, midY, big, -77, 12, -5), offset: 0.36, easing: "ease-in-out" },
       { transform: pose(midX + 6, midY - 4, big * 1.025, -84, -6, 2), offset: 0.63, easing: "cubic-bezier(.55,.05,.22,1)" },
       { transform: pose(ex, ey, small * 1.08, -6, -2, 0), offset: 0.86, easing: "ease-in" },
@@ -652,10 +644,10 @@
     const motion = body.animate(frames, { duration: total, fill: "forwards" });
     const fade2 = scene.animate(reduced ? [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }] : [{ opacity: 1 }, { opacity: 1, offset: 0.93 }, { opacity: 0 }], { duration: total });
     const shade = scene.animate([{ backgroundColor: "#05070d00" }, { backgroundColor: "#05070d9c", offset: 0.29 }, { backgroundColor: "#05070d9c", offset: 0.67 }, { backgroundColor: "#05070d00" }], { duration: total });
-    const timer = setTimeout(latch, reduced ? 0 : total - 550);
-    try {
-      await motion.finished;
-    } finally {
+    const timer = setTimeout(latch, reduced ? 0 : total * 0.74);
+    function cleanup() {
+      if (ended) return;
+      ended = true;
       clearTimeout(timer);
       fade2.cancel();
       shade.cancel();
@@ -663,6 +655,8 @@
       scene.remove();
       if (button2) button2.style.visibility = "";
     }
+    const finished2 = motion.finished.then(cleanup, cleanup);
+    return { update, finished: finished2, cancel: cleanup };
   }
 
   // src/tape-order.js
@@ -681,9 +675,9 @@
   var collator = new Intl.Collator("en", { numeric: true, sensitivity: "base", ignorePunctuation: true });
   function orderTapes(rows, by) {
     const compare = collator.compare;
-    const rank = (x) => x === "E standard" ? 0 : x === "Unknown tuning" ? 2 : 1;
+    const rank2 = (x) => x === "E standard" ? 0 : x === "Unknown tuning" ? 2 : 1;
     const other = by === "artist" ? "title" : "artist";
-    return rows.slice().sort((a, b) => rank(a.tuning) - rank(b.tuning) || compare(a.tuning, b.tuning) || compare(a[by], b[by]) || compare(a[other], b[other]));
+    return rows.slice().sort((a, b) => rank2(a.tuning) - rank2(b.tuning) || compare(a.tuning, b.tuning) || compare(a[by], b[by]) || compare(a[other], b[other]));
   }
 
   // src/library-store.js
@@ -783,7 +777,7 @@
       if (source2.kind === "directory") await collect(source2.handle, files, () => skipped++);
       else files.push({ file: await source2.handle.getFile(), fileHandle: source2.handle, path: source2.name });
     }
-    const configs = new Map(files.filter(({ file }) => /\.psarc\.fretlab\.json$/i.test(file.name)).map(({ file, path: path2 }) => [path2, file]));
+    const configs = new Map(files.filter(({ file }) => /\.psarc\.(?:rockfree|fretlab)\.json$/i.test(file.name)).map(({ file, path: path2 }) => [path2, file]));
     const queue = files.filter(({ file }) => isSong(file.name) && file.size <= 160 * 1024 * 1024);
     queue.sort((a, b) => Number(/_m\.psarc$/i.test(a.file.name)) - Number(/_m\.psarc$/i.test(b.file.name)));
     const cache = /* @__PURE__ */ new Map(), songs = [];
@@ -798,7 +792,7 @@
       for (const { file, path: path2, directory, fileHandle } of queue) {
         progress(++i, queue.length);
         const fileStamp = stamp(file, path2);
-        const location2 = { file, directory, fileHandle, configFile: configs.get(path2 + ".fretlab.json") };
+        const location2 = { file, directory, fileHandle, configFile: configs.get(path2 + ".rockfree.json") || configs.get(path2 + ".fretlab.json") };
         if (cache.has(fileStamp)) {
           for (const row of cache.get(fileStamp)) songs.push({ ...row, ...location2, needsCover: !row.cover });
           continue;
@@ -1039,7 +1033,7 @@
   function mountLocalData(panel, $2) {
     const details = document.createElement("details");
     details.className = "local-data";
-    details.innerHTML = '<summary>Library &amp; settings</summary><p>Your tapes and settings stay in this browser profile. Reconnect if your browser asks for access again.</p><div id="localSources"></div><p id="localStatus" role="status"></p><h3>Move settings</h3><p>Transfer manual tones, preferred arrangement, sort order and tape sounds. Import keeps existing tones with the same name. Keep each song\u2019s .fretlab.json file with its PSARC and choose the folder on the new site.</p><div class="data-actions"><button type="button" id="exportSettings">Export settings</button><button type="button" id="importSettings">Import settings</button></div><input id="settingsFile" type="file" accept=".json,application/json" hidden><p id="transferStatus" role="status"></p>';
+    details.innerHTML = '<summary>Library &amp; settings</summary><p>Your tapes and settings stay in this browser profile. Reconnect if your browser asks for access again.</p><div id="localSources"></div><p id="localStatus" role="status"></p><h3>Move settings</h3><p>Transfer manual tones, preferred arrangement, sort order and tape sounds. Import keeps existing tones with the same name. Keep each song\u2019s .rockfree.json file with its PSARC and choose the folder on the new site.</p><div class="data-actions"><button type="button" id="exportSettings">Export settings</button><button type="button" id="importSettings">Import settings</button></div><input id="settingsFile" type="file" accept=".json,application/json" hidden><p id="transferStatus" role="status"></p>';
     panel.append(details);
     const list = $2("localSources"), status2 = $2("localStatus"), message = $2("transferStatus"), file = $2("settingsFile");
     $2("exportSettings").onclick = () => {
@@ -1048,7 +1042,7 @@
         const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
         const a = document.createElement("a");
         a.href = url;
-        a.download = "Fretlab-settings.json";
+        a.download = "Rockfree-settings.json";
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 3e4);
         message.textContent = "Exported settings and tones. Song files and device details stay here.";
@@ -1064,9 +1058,9 @@
       try {
         if (selected.size > 8 * 1024 * 1024) throw Error();
         const count = importPreferences(JSON.parse(await selected.text()), localStorage);
-        message.textContent = "Imported settings and " + count + (count === 1 ? " new tone." : " new tones.") + " Reload Fretlab when ready to apply them.";
+        message.textContent = "Imported settings and " + count + (count === 1 ? " new tone." : " new tones.") + " Reload Rockfree when ready to apply them.";
       } catch {
-        message.textContent = "Could not import. Choose a Fretlab settings export and make sure browser storage is available.";
+        message.textContent = "Could not import. Choose a Rockfree settings export and make sure browser storage is available.";
       }
     };
     return (sources, { busy: busy2, storageOK, reconnect, forget }) => {
@@ -1278,21 +1272,21 @@
   function defaultArrangement(arrangements2, preference = "Lead", entry = {}) {
     if (!arrangements2.length) return -1;
     const key = entry.key?.trim().toLowerCase() || songKey(arrangements2[0]);
-    let candidates = arrangements2.map((a, i) => ({ a, i })).filter(({ a }) => songKey(a) === key);
+    let candidates2 = arrangements2.map((a, i) => ({ a, i })).filter(({ a }) => songKey(a) === key);
     if (entry.tuning && entry.tuning !== "Unknown tuning") {
-      const same = candidates.filter(({ a }) => arrangementTuning(a) === entry.tuning);
-      if (same.length) candidates = same;
+      const same = candidates2.filter(({ a }) => arrangementTuning(a) === entry.tuning);
+      if (same.length) candidates2 = same;
     }
     const order = [.../* @__PURE__ */ new Set([preference, ...arrangementRoles])];
     for (const role of order) {
-      const matches = candidates.filter(({ a }) => arrangementPaths(a).includes(role));
+      const matches2 = candidates2.filter(({ a }) => arrangementPaths(a).includes(role));
       for (const kind of ["", "Alternate", "Bonus"]) {
-        const pick = matches.find(({ a }) => variant(a) === kind);
+        const pick = matches2.find(({ a }) => variant(a) === kind);
         if (pick) return pick.i;
       }
     }
-    const original = entry.asset && candidates.find(({ a }) => a.source?.attributes?.SongAsset === entry.asset);
-    return original?.i ?? candidates[0]?.i ?? 0;
+    const original = entry.asset && candidates2.find(({ a }) => a.source?.attributes?.SongAsset === entry.asset);
+    return original?.i ?? candidates2[0]?.i ?? 0;
   }
   function choiceLabels(arrangements2) {
     const titles = new Set(arrangements2.map(songKey));
@@ -1388,7 +1382,14 @@
     deck2.id = "deck";
     deck2.setAttribute("aria-label", "Tape library, tuner and amplifier");
     drawer.id = "controls";
-    bar.innerHTML = '<strong>\u224B fretlab</strong><button id="browse">\u25A4 &nbsp; Tapes</button><span id="nowSong"></span><button id="options">Settings</button>';
+    bar.innerHTML = `<strong class="wordmark"><svg aria-hidden="true" viewBox="0 0 34 32"><path d="M2 16h5l4-10 5 20 5-17 4 7h7" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Rockfree</strong>
+  <button id="browse">\u25A4 &nbsp; Tapes</button><span id="nowSong"></span>
+  <span id="capoBadge" hidden></span>
+  <div id="practiceScore">
+   <span id="practiceTally" role="group" aria-label="Current pass"><i>\u2713</i><b id="hitTotal">0</b> <i>\xD7</i><b id="missTotal">0</b></span>
+   <span id="masteryBadge" role="group" tabindex="0"><span>Mastery</span> <b id="mastery">0%</b></span>
+  </div>
+  <button id="options">Settings</button>`;
     panel.prepend(bar);
     stage.append(deck2);
     panel.append(drawer);
@@ -1401,7 +1402,7 @@
   <fieldset class="path-choice" aria-describedby="pathHint">
    <legend>Preferred arrangement</legend>
    <div>${arrangementRoles.map((path2) => `<label><input type="radio" name="preferredArrangement" autocomplete="off" value="${path2}"><span>${path2}</span></label>`).join("")}</div>
-   <small id="pathHint">Saved in this browser. Fretlab tries this part first when you load a song.</small>
+   <small id="pathHint">Saved in this browser. Rockfree tries this part first when you load a song.</small>
   </fieldset>`;
     const preferredArrangement = mountArrangementPreference(practice.querySelector(".path-choice"));
     panes.append(practice, document.querySelector(".input-panel"), document.querySelector(".effects-panel"));
@@ -1432,7 +1433,7 @@
  <div class="chassis">
  <div class="hardware">
   <div class="machine">
-   <div class="faceplate"><b>FL\u201301</b><span>STEREO CASSETTE</span><i></i></div>
+   <div class="faceplate"><b>RF\u201301</b><span>STEREO CASSETTE</span><i></i></div>
    <div class="bay"><div id="mouth"><span id="loadedTape"></span></div></div>
    <button type="button" id="preview" aria-pressed="false"><span>Preview</span><time></time></button>
   </div>
@@ -1443,7 +1444,7 @@
   <label for="output">Mic<input id="output" aria-label="Mic volume" type="range" min="0" max="100" value="100"><output id="outputValue" for="output">100%</output></label>
   <label for="backingVolume">Song<input id="backingVolume" aria-label="Song volume" type="range" min="0" max="1" step=".01" value=".6"><output id="backingVolumeValue" for="backingVolume">60%</output></label>
  </div>
- <div id="directNotice" hidden><strong>External rig</strong><span>Direct input \xB7 Fretlab effects bypassed</span></div>
+ <div id="directNotice" hidden><strong>External rig</strong><span>Direct input \xB7 Rockfree effects bypassed</span></div>
  <div class="amp-panel">
   <div class="amp-heading"><button type="button" id="ampPower" aria-label="Amp power"></button>
    <label class="amp-select" for="amp">Amp</label>
@@ -1496,7 +1497,7 @@
     for (const id2 of ["followTone", "manualTone"]) $2(id2).addEventListener("click", (e) => {
       if (e.detail) e.currentTarget.blur();
     });
-    const demo2 = { tuning: "E standard", title: "First light", artist: "Fretlab \u2022 Warm-up", duration: 17 };
+    const demo2 = { tuning: "E standard", title: "First light", artist: "Rockfree \u2022 Warm-up", duration: 17 };
     const sort = $2("sortTapes"), filter = $2("tapeTuning");
     const tapeButtons = /* @__PURE__ */ new Map();
     try {
@@ -1601,12 +1602,19 @@
       browse.textContent = "\u25A4  Tapes";
       if (document.activeElement === browse || deck2.contains(document.activeElement)) document.activeElement.blur();
     }
+    function setLoading(active) {
+      loading = active;
+      deck2.classList.toggle("loading", active);
+      if (active) deck2.setAttribute("aria-busy", "true");
+      else deck2.removeAttribute("aria-busy");
+      for (const node2 of deck2.querySelectorAll(".collection,.deckLine,.song-tones")) node2.inert = active;
+      for (const node2 of deck2.querySelectorAll(".amp-panel,.fx-panel")) node2.inert = active || $2("externalRig").checked;
+      $2("preview").disabled = active;
+    }
     async function insert(s, b, handle) {
       if (loading || actions.blocked()) return;
-      loading = true;
-      deck2.classList.add("loading");
-      deck2.inert = true;
-      deck2.setAttribute("aria-busy", "true");
+      const origin = b?.getBoundingClientRect();
+      setLoading(true);
       actions.stopPreview();
       $2("deckInfo").textContent = "Loading " + s.title + "\u2026";
       $2("loadedTape").textContent = "Loading\u2026";
@@ -1614,16 +1622,12 @@
       deck2.scrollTop = 0;
       const mouth = $2("mouth").getBoundingClientRect(), frame = deck2.getBoundingClientRect();
       if (mouth.bottom > frame.bottom) deck2.scrollTop = mouth.bottom - frame.bottom + 12;
+      let flight;
       try {
-        let motion;
-        const animate = () => motion ??= insertTape(stage, s, b, $2("mouth"), actions.latch);
-        if (b && !s.needsCover) animate();
-        const ok = await actions.load(s, animate);
-        if (!ok) {
-          await motion;
-          throw Error($2("songStatus").textContent);
-        }
-        await animate();
+        flight = insertTape(stage, s, b, $2("mouth"), actions.latch, origin);
+        const result = await actions.load(s, flight);
+        if (!result) throw Error($2("songStatus").textContent);
+        await flight.finished;
         selected = s;
         if (!b) {
           search.value = "";
@@ -1633,14 +1637,12 @@
         render();
         if (!b) rack.querySelector(".current")?.scrollIntoView({ block: "nearest" });
         $2("deckInfo").textContent = "";
-        actions.startPreview();
+        if (!result.previewed) actions.startPreview();
       } catch (e) {
         $2("deckInfo").textContent = e.message;
       } finally {
-        loading = false;
-        deck2.inert = false;
-        deck2.removeAttribute("aria-busy");
-        deck2.classList.remove("loading");
+        flight?.cancel();
+        setLoading(false);
         sync();
         if (document.activeElement === search) search.blur();
       }
@@ -1744,11 +1746,9 @@
       cursor = end;
     }
     insert(cursor, duration, 0, true);
-    const max = segments.reduce((m, s) => Math.max(m, s.difficulty), 0);
-    const rate = segments.reduce((m, s) => Math.max(m, s.count / (s.end - s.time)), 1e-3);
     for (const s of segments) {
-      const ratio = max ? s.difficulty / max : s.count / (s.end - s.time) / rate;
-      s.height = s.count ? 0.38 + 0.62 * Math.sqrt(ratio) : 0.16;
+      s.kept = s.count;
+      s.height = s.count ? 1 : 0;
     }
     return segments;
   }
@@ -1984,6 +1984,425 @@
     return { seek: seek2, active: () => !!drag, cancel: () => finish(true, false) };
   }
 
+  // src/techniques.js
+  var MASK = { FRET_MUTE: 8, TREMOLO: 16, HARMONIC: 32, PALM_MUTE: 64, SLAP: 128, POP: 256, HAMMER: 512, PULL: 1024, SLIDE: 2048, BEND: 4096, SUSTAIN: 8192, TAP: 16384, PINCH: 32768, VIBRATO: 65536, MUTE: 131072, IGNORE: 262144, DENSE: 2097152, UNPITCHED: 4194304, CHORD_NOTES: 16777216, ACCENT: 67108864, PARENT: 134217728, CHILD: 268435456, ARPEGGIO: 536870912, STRUM: 2147483648 };
+  var has = (mask, flag) => (mask >>> 0 & flag) !== 0;
+  function techniques(n) {
+    const mask = n.mask >>> 0;
+    return { hammer: has(mask, MASK.HAMMER), pull: has(mask, MASK.PULL), palmMute: has(mask, MASK.PALM_MUTE), fretMute: has(mask, MASK.FRET_MUTE | MASK.MUTE), harmonic: has(mask, MASK.HARMONIC), pinch: has(mask, MASK.PINCH), tap: has(mask, MASK.TAP), slap: has(mask, MASK.SLAP), pop: has(mask, MASK.POP), accent: has(mask, MASK.ACCENT), tremolo: has(mask, MASK.TREMOLO), vibrato: has(mask, MASK.VIBRATO) || n.vibrato > 0, ignore: has(mask, MASK.IGNORE), linked: has(mask, MASK.CHILD) };
+  }
+  function bendAt(n, age) {
+    const points = n.bends || [], t = n.time + age;
+    if (!points.length) return (n.bend || 0) * Math.min(1, age / Math.max(1e-3, (n.sustain ?? 0) * 0.65));
+    let prev = { time: n.time, step: 0 };
+    for (const p of points) {
+      if (p.time > t) {
+        const u = Math.max(0, Math.min(1, (t - prev.time) / Math.max(1e-5, p.time - prev.time)));
+        return prev.step + (p.step - prev.step) * u;
+      }
+      prev = p;
+    }
+    return prev.step;
+  }
+  function tailPoint(n, age, gap = 1) {
+    const u = Math.max(0, Math.min(1, age / Math.max(1e-3, n.sustain ?? 0))), smooth = u * u * (3 - 2 * u), tech = n.tech || techniques(n);
+    const end = n.slide >= 0 ? n.slide : n.slideUnpitchTo;
+    let x = end >= 0 ? (end - n.fret) * smooth : 0;
+    let y = bendAt(n, age) * gap * 1.04 * (n.string < 2 ? -1 : 1);
+    if (tech.tremolo) x += Math.asin(Math.sin(age * Math.PI * 24)) * 2 / Math.PI * 0.15;
+    if (tech.vibrato) y += Math.sin(age * Math.PI * 12) * gap * 0.12;
+    return { x, y, taper: n.slideUnpitchTo >= 0 && n.slide < 0 ? Math.max(0.015, 1 - u * u) : 1 };
+  }
+
+  // src/chord-display.js
+  function markChordRepeats(notes) {
+    let previous = null;
+    for (let start = 0; start < notes.length; ) {
+      let end = start + 1;
+      while (end < notes.length && Math.abs(notes[end].time - notes[start].time) < 1e-4) end++;
+      const group = notes.slice(start, end), first = group[0];
+      if (!first.chord || group.some((n) => !n.chord || n.chord !== first.chord)) {
+        previous = null;
+        start = end;
+        continue;
+      }
+      const shape = group.map((n) => `${n.string}:${n.fret}`).join(","), flags = group.map((n) => {
+        const t = n.tech || techniques(n);
+        return `${+t.palmMute}:${+t.fretMute}:${+t.accent}`;
+      });
+      const signature = flags.join(","), uniform = flags.every((f) => f === flags[0]);
+      const expressive = group.some((n) => {
+        const t = n.tech || techniques(n);
+        return n.bend > 0 || n.slide >= 0 || n.slideUnpitchTo >= 0 || n.sustain > 0.45 || t.hammer || t.pull || t.harmonic || t.pinch || t.tap || t.slap || t.pop || t.vibrato || t.tremolo || t.linked || has(n.chordMask, MASK.ARPEGGIO);
+      });
+      const repeat = !!previous && previous.shape === shape && previous.name === first.chord && previous.signature === signature && uniform && !expressive && (first.time - previous.time <= 3 || has(first.chordMask, MASK.DENSE));
+      for (const note of group) note.chordRepeat = repeat;
+      previous = { shape, name: first.chord, signature, time: first.time };
+      start = end;
+    }
+    return notes;
+  }
+
+  // src/difficulty.js
+  var clamp2 = (v, max) => Math.max(0, Math.min(max, Math.round(v)));
+  var percentage = (p) => p.count ? Math.round(100 * p.kept / p.count) : 0;
+  function collect2(song, phrases) {
+    const groups2 = [], prior = [], map = new Array(song.notes.length);
+    for (let start = 0; start < song.notes.length; ) {
+      const time = song.notes[start].time;
+      let end = start + 1;
+      while (end < song.notes.length && song.notes[end].time === time) end++;
+      const part2 = indexAt(phrases, time), p = phrases[part2];
+      let group;
+      for (let i = start; i < end; i++) {
+        const n = song.notes[i];
+        if (n.tech?.linked && prior[n.string]) {
+          map[i] = prior[n.string];
+          continue;
+        }
+        if (!p || time >= p.end) continue;
+        if (!group) {
+          group = { time, part: part2, id: groups2.length, indices: [], level: Infinity, accent: false };
+          groups2.push(group);
+          p.attacks.push(group);
+        }
+        group.accent ||= !!n.tech?.accent;
+        group.indices.push(i);
+        map[i] = prior[n.string] = group;
+      }
+      start = end;
+    }
+    return { groups: groups2, map };
+  }
+  function rank(song, groups2, phrases) {
+    const byTime = new Map(groups2.map((g) => [g.time, g]));
+    const levels = song.source?.sng?.levels || [];
+    for (const level of levels) {
+      for (const n of level.notes || []) {
+        const g = byTime.get(n.time);
+        if (g && level.difficulty < g.level) g.level = level.difficulty;
+      }
+    }
+    const beats = song.beats || [];
+    for (const p of phrases) {
+      const attacks = p.attacks;
+      p.count = p.kept = attacks.length;
+      p.height = p.count ? 1 : 0;
+      const weights = attacks.map((g) => {
+        const i = indexAt(beats, g.time + 0.035), beat = beats[i];
+        const aligned = beat && Math.abs(g.time - beat.time) < 0.036;
+        return (aligned ? beat.beat === 0 ? 2.25 : 1.65 : 1) * (g.accent ? 1.35 : 1);
+      });
+      if (attacks.length > 512) {
+        const spread = (i) => {
+          let k = 0;
+          for (let v = i + 512; v % 2 === 0; v /= 2) k++;
+          return k + weights[i];
+        };
+        const ids = attacks.map((_, i) => i).sort((a, b) => attacks[a].level - attacks[b].level || spread(b) - spread(a));
+        ids.forEach((id2, i) => attacks[id2].rank = i);
+        continue;
+      }
+      const distances = attacks.map((g, i) => i === 0 ? Infinity : 1);
+      for (let order = 0; order < attacks.length; order++) {
+        let best = -1;
+        for (let i = 0; i < attacks.length; i++) {
+          if (distances[i] === 0) continue;
+          if (best < 0 || attacks[i].level < attacks[best].level || attacks[i].level === attacks[best].level && distances[i] * weights[i] > distances[best] * weights[best]) best = i;
+        }
+        const pick = attacks[best];
+        pick.rank = order;
+        for (let i = 0; i < attacks.length; i++) {
+          const dt = Math.abs(attacks[i].time - pick.time);
+          distances[i] = order === 0 ? dt : Math.min(distances[i], dt);
+        }
+      }
+    }
+  }
+  function practiceChart(song, remembered = []) {
+    const phrases = buildPhrases(song);
+    for (const p of phrases) p.attacks = [];
+    const { groups: groups2, map } = collect2(song, phrases);
+    rank(song, groups2, phrases);
+    const state = { song, phrases, groups: groups2, map, view: song, visible: groups2, revision: 0 };
+    const keep = (g) => !g || g.rank < phrases[g.part].kept;
+    function refresh() {
+      const changed = phrases.some((p) => p.kept !== p.count);
+      state.visible = changed ? groups2.filter(keep) : groups2;
+      if (!changed) {
+        state.view = song;
+        state.revision++;
+        return;
+      }
+      const notes = [];
+      for (let i = 0; i < song.notes.length; i++) {
+        if (keep(map[i])) notes.push({ ...song.notes[i], originalIndex: i });
+      }
+      markChordRepeats(notes);
+      const handShapes = (song.handShapes || []).filter((shape) => {
+        let i = Math.max(0, indexAt(notes, shape.time - 1e-3));
+        for (; i < notes.length && notes[i].time < shape.end; i++) {
+          const n = notes[i];
+          if (n.time >= shape.time - 1e-4 && (shape.arpeggio || n.chordId === shape.chordId)) return true;
+        }
+        return false;
+      });
+      state.view = { ...song, notes, handShapes, originalChart: song };
+      state.revision++;
+    }
+    function change(p, count) {
+      const kept = clamp2(count, p.count);
+      if (!p.count || kept === p.kept || !Number.isFinite(kept)) return false;
+      p.kept = kept;
+      p.height = kept / p.count;
+      return true;
+    }
+    for (const [i, p] of phrases.entries()) if (Number.isFinite(remembered[i])) change(p, remembered[i]);
+    if (remembered.length) refresh();
+    state.edit = (index, count) => {
+      if (index === -1) {
+        if (!phrases.some((p) => p.kept !== p.count)) return false;
+        for (const p of phrases) change(p, p.count);
+      } else if (!phrases[index] || !change(phrases[index], count)) return false;
+      refresh();
+      return true;
+    };
+    return state;
+  }
+  function practiceView(song, base) {
+    return { ...base, cues: fretCues(song.notes, base.focus) };
+  }
+
+  // src/phrase-controls.js
+  var stamp2 = (t) => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+  var upDown = "Drag the top of a purple bar to change the notes for that phrase.";
+  function phraseControls(rail, row, actions, help, tip, hideTip) {
+    const controls = document.createElement("div");
+    controls.className = "practice-pop notes-control";
+    controls.innerHTML = '<button id="phraseNotes" type="button" aria-expanded="false" aria-controls="phraseEditor" title="' + upDown + '">Notes <b>100%</b><span aria-hidden="true">\u2304</span></button><div class="practice-card" id="phraseEditor" hidden><div class="practice-line"><button type="button" data-prev aria-label="Previous playable phrase">\u2039</button><strong></strong><button type="button" data-next aria-label="Next playable phrase">\u203A</button></div><div class="practice-line"><label for="noteDensity">Notes shown</label><output for="noteDensity"></output></div><input type="range" min="0" step="1" aria-label="Notes in selected phrase" id="noteDensity"><p>' + upDown + ' A chord counts as one attack.</p><div class="practice-line"><button type="button" data-one>Full phrase</button><button type="button" data-all>Reset all</button></div></div>';
+    row.append(controls);
+    const get = (s) => controls.querySelector(s);
+    const button2 = get("#phraseNotes"), editor = get("#phraseEditor"), slider = get("#noteDensity"), label3 = get("strong");
+    const back = get("[data-prev]"), next = get("[data-next]"), one = get("[data-one]"), all = get("[data-all]");
+    const layer = document.createElement("div");
+    layer.className = "density-handles";
+    rail.append(layer);
+    layer.setAttribute("role", "group");
+    layer.setAttribute("aria-label", "Phrase difficulty");
+    let chart2, phrases = [], playable = [], handles = [], drag = null, selection = -1, current = -1;
+    const text = (p) => percentage(p) + "% \xB7 " + p.kept + " of " + p.count;
+    const describe = (i, p) => "Phrase " + (i + 1) + " \xB7 " + stamp2(p.time) + " \xB7 " + text(p);
+    function mark(i) {
+      const p = phrases[i], h = handles[i];
+      if (!h) return;
+      const ratio = 100 * p.kept / p.count + "%";
+      p.node.style.setProperty("--level", ratio);
+      p.node.classList.toggle("reduced", p.kept !== p.count);
+      p.node.classList.toggle("empty", p.kept === 0);
+      h.style.setProperty("--fill", ratio);
+      h.setAttribute("aria-valuenow", String(p.kept));
+      h.setAttribute("aria-valuetext", text(p));
+    }
+    function paint() {
+      const p = phrases[selection], index = playable.indexOf(selection);
+      button2.disabled = !p;
+      button2.querySelector("b").textContent = p ? percentage(p) + "%" : "\u2014";
+      if (!p) return;
+      button2.setAttribute("aria-label", "Adjust notes for " + describe(selection, p));
+      label3.textContent = "Phrase " + (selection + 1) + " \xB7 " + stamp2(p.time);
+      slider.max = p.count;
+      slider.value = p.kept;
+      slider.setAttribute("aria-valuetext", text(p));
+      get("output").textContent = text(p);
+      back.disabled = index <= 0;
+      next.disabled = index >= playable.length - 1;
+      one.disabled = p.kept === p.count;
+      all.disabled = !phrases.some((p2) => p2.kept !== p2.count);
+      for (const i of playable) {
+        handles[i].tabIndex = i === selection ? 0 : -1;
+        handles[i].classList.toggle("selected", i === selection && !editor.hidden);
+      }
+    }
+    function select(i) {
+      if (!handles[i]) return;
+      selection = i;
+      paint();
+    }
+    function adjust(i, count) {
+      if (!chart2 || !actions.ready()) return;
+      if (chart2.edit(i, count)) {
+        if (i === -1) playable.forEach(mark);
+        else mark(i);
+        actions.edited(chart2);
+      }
+      paint();
+    }
+    function reveal(i) {
+      const p = phrases[i];
+      tip((p.time + p.end) * 0.5, "\u2195 " + describe(i, p) + " notes");
+    }
+    function finish(cancel = false) {
+      if (!drag) return;
+      const { el, id: id2, index, original } = drag;
+      drag = null;
+      if (el.hasPointerCapture(id2)) el.releasePointerCapture(id2);
+      el.classList.remove("dragging");
+      if (cancel) adjust(index, original);
+      hideTip();
+    }
+    function move(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      const { index, original, y, height } = drag;
+      const p = phrases[index], dy = y - e.clientY;
+      adjust(index, original + dy / height * p.count);
+      reveal(index);
+    }
+    function create(i) {
+      const p = phrases[i], el = document.createElement("div");
+      el.className = "density-handle";
+      el.style.left = 100 * p.time / chart2.song.duration + "%";
+      el.style.width = 100 * (p.end - p.time) / chart2.song.duration + "%";
+      el.setAttribute("role", "slider");
+      el.setAttribute("aria-orientation", "vertical");
+      el.setAttribute("aria-label", "Notes for phrase " + (i + 1) + " at " + stamp2(p.time));
+      el.setAttribute("aria-describedby", help.id);
+      el.setAttribute("aria-valuemin", "0");
+      el.setAttribute("aria-valuemax", String(p.count));
+      el.onpointerenter = () => {
+        if (!actions.blocked()) reveal(i);
+      };
+      el.onpointerleave = el.onblur = () => {
+        if (!drag) hideTip();
+      };
+      el.onfocus = () => {
+        select(i);
+        reveal(i);
+      };
+      el.onpointerdown = (e) => {
+        if (!actions.ready() || actions.blocked() || e.button !== 0 || !e.isPrimary) return;
+        e.preventDefault();
+        select(i);
+        el.focus({ preventScroll: true });
+        const height = Math.max(1, rail.getBoundingClientRect().height - 4);
+        drag = { el, id: e.pointerId, index: i, original: p.kept, y: e.clientY, height };
+        el.setPointerCapture(e.pointerId);
+        el.classList.add("dragging");
+        reveal(i);
+      };
+      el.onpointermove = move;
+      el.onpointerup = (e) => {
+        if (drag?.id === e.pointerId) {
+          move(e);
+          finish();
+        }
+      };
+      el.onpointercancel = el.onlostpointercapture = (e) => {
+        if (drag?.id === e.pointerId) finish(true);
+      };
+      el.onkeydown = (e) => {
+        if (actions.blocked() || !actions.ready()) return;
+        const step = e.shiftKey ? Math.max(1, Math.round(p.count * 0.1)) : 1;
+        if (["ArrowRight", "ArrowLeft"].includes(e.key)) {
+          e.preventDefault();
+          const to = playable[playable.indexOf(i) + (e.key === "ArrowLeft" ? -1 : 1)];
+          handles[to]?.focus();
+          return;
+        }
+        const keys = {
+          ArrowUp: p.kept + step,
+          ArrowDown: p.kept - step,
+          Home: 0,
+          End: p.count,
+          PageUp: p.kept + Math.max(1, Math.round(p.count / 10)),
+          PageDown: p.kept - Math.max(1, Math.round(p.count / 10))
+        };
+        if (Object.hasOwn(keys, e.key)) {
+          e.preventDefault();
+          adjust(i, keys[e.key]);
+          reveal(i);
+        }
+      };
+      handles[i] = el;
+      layer.append(el);
+      mark(i);
+    }
+    function close() {
+      editor.hidden = true;
+      button2.setAttribute("aria-expanded", "false");
+      handles[selection]?.classList.remove("selected");
+    }
+    button2.onclick = () => {
+      if (!editor.hidden) {
+        close();
+        return;
+      }
+      if (!actions.ready() || actions.blocked()) return;
+      editor.hidden = false;
+      button2.setAttribute("aria-expanded", "true");
+      paint();
+      positionCard();
+      slider.focus({ preventScroll: true });
+    };
+    function positionCard() {
+      if (editor.hidden) return;
+      const left = button2.getBoundingClientRect().left;
+      editor.style.setProperty("--nudge", Math.min(0, innerWidth - left - editor.getBoundingClientRect().width - 10) + "px");
+    }
+    window.addEventListener("resize", positionCard);
+    slider.oninput = () => adjust(selection, +slider.value);
+    back.onclick = () => select(playable[playable.indexOf(selection) - 1]);
+    next.onclick = () => select(playable[playable.indexOf(selection) + 1]);
+    one.onclick = () => adjust(selection, phrases[selection].count);
+    all.onclick = () => adjust(-1);
+    document.addEventListener("pointerdown", (e) => {
+      if (!controls.contains(e.target)) close();
+    });
+    controls.addEventListener("focusout", (e) => {
+      if (e.relatedTarget && !controls.contains(e.relatedTarget)) close();
+    });
+    window.addEventListener("blur", () => finish(true));
+    window.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !drag && editor.hidden) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (drag) finish(true);
+      else {
+        close();
+        button2.focus();
+      }
+    }, true);
+    return {
+      close,
+      active: () => !!drag,
+      cancel() {
+        finish(true);
+        close();
+      },
+      mount(next2) {
+        finish(true);
+        close();
+        chart2 = next2;
+        phrases = chart2.phrases;
+        playable = [];
+        handles = [];
+        layer.replaceChildren();
+        for (const [i, p] of phrases.entries()) if (p.count) {
+          playable.push(i);
+          create(i);
+        }
+        selection = playable[0] ?? -1;
+        current = -1;
+        paint();
+      },
+      follow(index) {
+        if (current === index) return;
+        current = index;
+        if (!editor.hidden || drag || layer.contains(document.activeElement) && !actions.playing()) return;
+        select(playable.find((i) => i >= index) ?? playable.at(-1));
+      }
+    };
+  }
+
   // src/phrase-strip.js
   var limit = (t, end) => Math.max(0, Math.min(end, t));
   var percent = (x) => 100 * x + "%";
@@ -2019,7 +2438,7 @@
     track.setAttribute("aria-describedby", "phraseHelp");
     const help = element("span", "sr-only", hud);
     help.id = "phraseHelp";
-    help.textContent = "Drag to scrub. Arrow keys seek one second. Page Up and Page Down move between phrases. Double-click or press L to loop the current phrase. Drag the blue handles to resize. With a handle focused, use arrow keys for tenths of a second, or Shift and arrows for seconds.";
+    help.textContent = "Drag the upper edge of a purple bar to adjust notes. On the edge, Up and Down change note count, Left and Right select a phrase. Drag the body to scrub. Arrow keys on the timeline seek one second. Page Up and Page Down move between phrases. Double-click or press L to loop. Drag the blue handles to resize.";
     let bars = element("div", "phrase-bars", track);
     const loop = element("div", "phrase-loop", track);
     let markers = element("div", "tone-marks", rail);
@@ -2033,6 +2452,8 @@
     repeat.type = "button";
     repeat.id = "loopPhrase";
     repeat.title = "Loop the phrase under the playhead";
+    const density = actions.chart ? phraseControls(rail, row, { ...actions, blocked: () => editing() }, help, showTip, () => hideTip()) : null;
+    actions.speedControls?.(row);
     const tone = element("div", "tone-cue", row);
     tone.id = "toneCue";
     tone.setAttribute("role", "status");
@@ -2042,14 +2463,14 @@
     const hideTip = () => {
       tip.hidden = true;
     };
-    const scrub = bindScrubber($2, track, { ...actions, ready: () => actions.ready() && !edges.active() }, target, preview2, hideTip);
-    const edges = bindLoopEdges($2, rail, actions, scrub, updateLoop, showTip, hideTip);
-    const editing = () => scrub.active() || edges.active();
+    const scrub = bindScrubber($2, track, { ...actions, ready: () => actions.ready() && !edges.active() && !density?.active() }, target, preview2, hideTip);
+    const edges = bindLoopEdges($2, rail, actions, { active: () => scrub.active() || density?.active() }, updateLoop, showTip, hideTip);
+    const editing = () => scrub.active() || edges.active() || !!density?.active();
     const prepared = /* @__PURE__ */ new WeakMap();
     function prepare(song2, events2) {
       const duration2 = song2.duration, prior = prepared.get(song2);
       if (prior?.duration === duration2 && prior.events === events2) return prior;
-      const phrases2 = buildPhrases(song2);
+      const phrases2 = actions.chart?.(song2).phrases ?? buildPhrases(song2);
       const bars2 = document.createElement("div"), markers2 = document.createElement("div");
       bars2.className = "phrase-bars";
       markers2.className = "tone-marks";
@@ -2107,6 +2528,7 @@
       bars.replaceWith(data.bars);
       markers.replaceWith(data.markers);
       ({ bars, markers, phrases, events } = data);
+      if (density) density.mount(actions.chart(song));
       track.setAttribute("aria-valuemax", String(duration));
     }
     function showTone(t) {
@@ -2165,6 +2587,7 @@
       time = sample;
       const index = indexAt(phrases, time);
       if (index !== current) {
+        density?.follow(index);
         if (phrases[current]) phrases[current].node.style.removeProperty("--passed");
         current = index;
         phrases.forEach((p2, i) => {
@@ -2178,8 +2601,8 @@
       const section = sectionAt(song, time);
       if (name.textContent !== section) name.textContent = section;
       track.setAttribute("aria-valuenow", String(+time.toFixed(3)));
-      const stamp2 = label(time) + " / " + label(duration);
-      if (clock3.textContent !== stamp2) clock3.textContent = stamp2;
+      const stamp3 = label(time) + " / " + label(duration);
+      if (clock3.textContent !== stamp3) clock3.textContent = stamp3;
       const description = section + " " + label(time) + " of " + label(duration);
       if (track.getAttribute("aria-valuetext") !== description) track.setAttribute("aria-valuetext", description);
       showTone(time);
@@ -2246,7 +2669,10 @@
         scrub.seek(limit(keys[e.key], duration));
       }
     };
-    return { prepare, draw: draw2, cancel() {
+    return { prepare, draw: draw2, closeControls() {
+      density?.close();
+    }, cancel() {
+      density?.cancel();
       edges.cancel();
       scrub.cancel();
     }, scrubbing: editing };
@@ -2352,13 +2778,13 @@
   }
 
   // src/tone-overrides.js
-  var format = "fretlab-song-tones";
+  var format = "rockfree-song-tones";
   var maxSize = 8 * 1024 * 1024;
   var lower3 = (s) => String(s ?? "").trim().toLowerCase();
   var object = (x) => x && typeof x === "object" && !Array.isArray(x);
   var eventId = (e) => JSON.stringify([e.part, e.tone, e.time]);
   var toneKey = (e) => lower3(e.tone?.Key || e.key || e.tone?.Name);
-  var sidecarName = (file) => file.name + ".fretlab.json";
+  var sidecarName = (file) => file.name + ".rockfree.json";
   var defaultFx = ["0", "55", "0", "280"];
   function partId(song, arrangements2) {
     const identity = (a) => {
@@ -2396,7 +2822,7 @@
   function decodeOverrides(text, archive) {
     if (typeof text !== "string" || text.length > maxSize) throw Error("Invalid size");
     const data = JSON.parse(text);
-    if (data?.format !== format || data.version !== 1 || data.archive !== archive || !Array.isArray(data.overrides))
+    if (![format, "fretlab-song-tones"].includes(data?.format) || data.version !== 1 || data.archive !== archive || !Array.isArray(data.overrides))
       throw Error("Unrecognized tone file");
     const rows = /* @__PURE__ */ new Map();
     for (const item of data.overrides) {
@@ -2485,7 +2911,9 @@
     }
     try {
       if (directory) handle = await findFile(directory, name);
-      const sidecar = configFile || (handle && await permitted(handle, "read", false) ? await handle.getFile() : null);
+      const legacy = directory && !handle ? await findFile(directory, file.name + ".fretlab.json") : null;
+      const readable = handle || legacy;
+      const sidecar = configFile || (readable && await permitted(readable, "read", false) ? await readable.getFile() : null);
       if (sidecar) {
         records = merge(await parse(sidecar, archive));
         const text = encode(records, archive);
@@ -2498,7 +2926,7 @@
       }
       if (pending.size) message = "Using edits saved in this browser.";
     } catch {
-      warning = "Cannot read the tone file. Fretlab will leave it intact.";
+      warning = "Cannot read the tone file. Rockfree will leave it intact.";
     }
     async function target() {
       let dir = directory;
@@ -2515,7 +2943,7 @@
       }
       if (!dir) {
         if (!fileHandle || !host.showDirectoryPicker || configFile) return;
-        dir = await host.showDirectoryPicker({ mode: "readwrite", startIn: fileHandle, id: "fretlab-tones" });
+        dir = await host.showDirectoryPicker({ mode: "readwrite", startIn: fileHandle, id: "rockfree-tones" });
         const source2 = await dir.getFileHandle(file.name);
         if (!await fileHandle.isSameEntry(source2)) throw Error("Choose the folder containing this PSARC.");
       }
@@ -2527,7 +2955,7 @@
       try {
         dest = await target();
         if (dest) {
-          if (dest.name !== name || !dest.name.toLowerCase().endsWith(".psarc.fretlab.json") || fileHandle && await dest.isSameEntry?.(fileHandle)) throw Error("Incorrect file");
+          if (dest.name !== name || !dest.name.toLowerCase().endsWith(".psarc.rockfree.json") || fileHandle && await dest.isSameEntry?.(fileHandle)) throw Error("Incorrect file");
           const existing = await dest.getFile();
           if (existing.size) next = merge(await parse(existing, archive));
         }
@@ -2707,18 +3135,18 @@
     function context2(song, event) {
       const data = parts.get(song);
       if (!data || !event) return;
-      const matches = matchingEvents(data.events, event);
+      const matches2 = matchingEvents(data.events, event);
       const index = data.events.indexOf(event);
       const range = clock(event.time) + " \u2013 " + clock(data.events[index + 1]?.time ?? song.duration);
       return {
         event,
-        matches,
+        matches: matches2,
         range,
         section: sectionName(song, event),
         part: $2("arrangement").selectedOptions[0]?.textContent || song.name,
         hint: file.hint,
         async save(all, preset) {
-          const result = await file.save(data.part, all ? matches : [event], preset);
+          const result = await file.save(data.part, all ? matches2 : [event], preset);
           reload();
           return result;
         }
@@ -2736,12 +3164,12 @@
   }
 
   // src/amp-dials.js
-  var clamp2 = (n, a, b) => Math.min(b, Math.max(a, n));
-  var dialValue = (k, value) => clamp2(10 * (value - k.min) / (k.max - k.min), 0, 10);
+  var clamp3 = (n, a, b) => Math.min(b, Math.max(a, n));
+  var dialValue = (k, value) => clamp3(10 * (value - k.min) / (k.max - k.min), 0, 10);
   function actualValue(k, dial) {
-    const raw = k.min + (k.max - k.min) * clamp2(dial, 0, 10) / 10;
+    const raw = k.min + (k.max - k.min) * clamp3(dial, 0, 10) / 10;
     const next = k.min + Math.round((raw - k.min) / k.step) * k.step;
-    return +clamp2(next, k.min, k.max).toFixed(6);
+    return +clamp3(next, k.min, k.max).toFixed(6);
   }
   var unit = { hz: " Hz", khz: " kHz", db: " dB", "%": "%" };
   var scaled = (k, x) => Number(dialValue(k, x).toFixed(1)).toString();
@@ -3280,7 +3708,7 @@
       refresh();
     }
     function choose(i) {
-      if (!song || !timeline(song)[i] || editing || $2("deck").hidden || $2("deck").inert) return;
+      if (!song || !timeline(song)[i] || editing || $2("deck").hidden || $2("deck").classList.contains("loading")) return;
       stopPreview();
       if (!external && !followBox.checked) setMode(true);
       preview2 = i;
@@ -3304,7 +3732,7 @@
       $2("trimGroup").hidden = external;
       $2("directNotice").hidden = !external;
       $2("deck").classList.toggle("direct-input", external);
-      for (const el of document.querySelectorAll("#deck .amp-panel,#deck .fx-panel")) el.inert = external;
+      for (const el of document.querySelectorAll("#deck .amp-panel,#deck .fx-panel")) el.inert = external || $2("deck").classList.contains("loading");
       manualBox.disabled = external;
       if (song) {
         if (!external && !timeline(song).length && manualPreset) restoreManual();
@@ -3413,11 +3841,11 @@
       if (editing) {
         beforeEdit = snapshot2();
         if (!dirty) loadEvent(editing.event);
-        const { matches, event, range, section, part: part2, hint } = editing;
+        const { matches: matches2, event, range, section, part: part2, hint } = editing;
         $2("rigContext").textContent = "Song tone \xB7 " + part2;
         $2("rigScope").textContent = section + " \xB7 " + range;
-        $2("matchLabel").hidden = matches.length < 2;
-        $2("matchText").textContent = "Apply to all " + matches.length + " sections using this tone in this arrangement";
+        $2("matchLabel").hidden = matches2.length < 2;
+        $2("matchText").textContent = "Apply to all " + matches2.length + " sections using this tone in this arrangement";
         $2("sameTone").checked = false;
         $2("restoreTone").textContent = "Restore original";
         $2("restoreTone").hidden = !event.preset;
@@ -3547,7 +3975,7 @@
       connect(ctx2, input, output) {
         const config = patch();
         signature = JSON.stringify(config);
-        node2 = new AudioWorkletNode(ctx2, "fretlab-rig", {
+        node2 = new AudioWorkletNode(ctx2, "rockfree-rig", {
           numberOfInputs: 1,
           numberOfOutputs: 1,
           outputChannelCount: [2],
@@ -3574,6 +4002,456 @@
         node2.port.postMessage(config);
       }
     };
+  }
+
+  // src/recognition.js
+  var guitar = [40, 45, 50, 55, 59, 64];
+  var hzFor = (midi) => 440 * 2 ** ((midi - 69) / 12);
+  var pitchFor = (hz) => 69 + 12 * Math.log2(hz / 440);
+  function instrument(song) {
+    const a = song.source?.attributes;
+    const bass = arrangementPaths(song).includes("Bass");
+    const cents = Number(a?.CentOffset) || 0;
+    const capo = song.capo > 0 ? song.capo : 0;
+    return (n) => {
+      let midi = guitar[n.string] - (bass ? 12 : 0) + (song.tuning?.[n.string] || 0) + (n.fret || capo) + cents / 100;
+      if (n.tech?.harmonic) {
+        const harmonic = { 4: 5, 5: 4, 7: 3, 9: 5, 12: 2, 16: 5, 19: 3, 24: 4 }[n.fret - capo];
+        if (harmonic) midi += 12 * Math.log2(harmonic) - n.fret + capo;
+      }
+      return midi;
+    };
+  }
+  function amplitude(x, sr, hz) {
+    if (!x || !sr || hz >= sr * 0.48) return 0;
+    const coeff = 2 * Math.cos(2 * Math.PI * hz / sr);
+    let prev = 0, older = 0;
+    for (let i = 0; i < x.length; i++) {
+      const sample = x[i] * windowTable[i] + coeff * prev - older;
+      older = prev;
+      prev = sample;
+    }
+    return 4 * Math.sqrt(Math.max(0, prev * prev + older * older - coeff * older * prev)) / x.length;
+  }
+  var windowTable = Float32Array.from({ length: 1024 }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / 1023));
+  function hasPitch(frame, midi) {
+    if (!frame.samples || frame.samples.length !== 1024 || !(frame.rate > 0)) return false;
+    const f = hzFor(midi), amp = (hz) => amplitude(frame.samples, frame.rate, hz);
+    const strength = amp(f), floor = Math.max(7e-4, frame.rms * 0.085);
+    if (strength < floor) return false;
+    const peak = (hz, v) => {
+      const d = Math.max(frame.rate / 1024 * 0.39, hz * 0.051);
+      return v > amp(hz - d) * 1.02 && v > amp(hz + d) * 1.02;
+    };
+    const base = peak(f, strength), second = amp(f * 2), third = amp(f * 3);
+    const octave = second > floor * 1.18 && peak(f * 2, second);
+    const fifth = third > floor && peak(f * 3, third);
+    if (!base && (!(octave || fifth) || strength < floor * 1.45)) return false;
+    for (let harmonic = 2; harmonic <= 5 && f / harmonic > 28; harmonic++) {
+      const lower4 = f / harmonic, level = amp(lower4);
+      if (level < Math.max(floor * 1.85, strength * 0.34) || !peak(lower4, level)) continue;
+      if (harmonic === 2) {
+        if (!(octave && second > level * 0.47 || fifth && third > level * 0.42 || octave && fifth && second > level * 0.29 && third > level * 0.23 && strength < level)) return false;
+      } else if (!(octave && second > level * 0.34 && fifth || fifth && third > level * 0.32 && second > floor)) return false;
+    }
+    return base || octave && second > floor * 2 && third > floor || fifth && third > floor * 2 && second > floor;
+  }
+  function candidates(target, age) {
+    const { n, midi } = target;
+    const semis = n.bend ? bendAt(n, Math.max(0, age)) : 0;
+    if (n.tech?.pinch) return [midi, midi + 12, midi + 19, midi + 24, midi + 28, midi + 31];
+    if (semis) return [midi + semis, midi];
+    return [midi];
+  }
+  var PICK_WINDOW = 0.14;
+  function inputTracker() {
+    let lastPitch = null, candidate = null, trigger = -Infinity, silent = 0, sequence = 0;
+    return {
+      reset() {
+        lastPitch = candidate = null;
+        trigger = -Infinity;
+        silent = 0;
+        sequence++;
+      },
+      listen(frame, now) {
+        const midi = frame.hz > 0 && frame.confidence >= 0.82 ? pitchFor(frame.hz) : null;
+        if (frame.rms < 26e-4) {
+          silent++;
+          return null;
+        }
+        const newAttack = frame.attack || silent >= 2;
+        const moving = midi !== null && lastPitch !== null && Math.abs(midi - lastPitch) > 0.7;
+        const changed = moving && candidate !== null && Math.abs(midi - candidate) < 0.45 && (!frame.samples || amplitude(frame.samples, frame.rate, hzFor(midi)) >= frame.rms * 0.11);
+        candidate = moving && !changed ? midi : null;
+        const onset = newAttack ? now - (frame.onsetAge || 0) : now;
+        if ((newAttack || changed) && onset - trigger > 0.039) {
+          trigger = onset;
+          sequence++;
+        }
+        if (newAttack || !moving && midi !== null || changed) lastPitch = midi;
+        silent = 0;
+        if (now - trigger > PICK_WINDOW) return null;
+        return { midi, sequence, age: now - trigger, percussive: newAttack };
+      }
+    };
+  }
+  function matches(target, frame, signal, age, chord) {
+    if (target.n.tech?.fretMute) return signal.percussive;
+    const pitches = candidates(target, age);
+    if (signal.midi !== null && pitches.some((v) => Math.abs(signal.midi - v) < 0.54)) {
+      if (!chord || !frame.samples || amplitude(frame.samples, frame.rate, hzFor(signal.midi)) >= frame.rms * 0.11) return true;
+    }
+    if (!chord || signal.age < 0.075) return false;
+    if (signal.midi !== null && frame.confidence > 0.975 && frame.samples && amplitude(frame.samples, frame.rate, frame.hz) > frame.rms * 0.26) return false;
+    return pitches.some((v) => hasPitch(frame, v));
+  }
+
+  // src/mastery.js
+  function masteryRecord(key, totals, store = globalThis) {
+    const storage = storageKey("mastery-v1-" + key);
+    const total = totals.reduce((a, b) => a + b, 0);
+    const best = totals.map(() => 0);
+    let changed = false, available = true, timer;
+    function merge() {
+      try {
+        const raw = store.localStorage.getItem(storage);
+        if (!raw) return;
+        const data = JSON.parse(raw);
+        if (!Array.isArray(data.best) || data.best.length !== best.length || data.total !== total) return;
+        data.best.forEach((value, i) => {
+          if (Number.isFinite(value) && value > best[i] && value <= totals[i]) best[i] = value;
+        });
+      } catch {
+        available = false;
+      }
+    }
+    function flush() {
+      clearTimeout(timer);
+      timer = null;
+      if (!changed) return;
+      merge();
+      try {
+        store.localStorage.setItem(storage, JSON.stringify({ total, best, percentage: percent2() }));
+        changed = false;
+        available = true;
+      } catch {
+        available = false;
+      }
+    }
+    function percent2() {
+      if (!total) return 0;
+      const value = 100 * best.reduce((a, b) => a + b, 0) / total;
+      return value >= 99.999999 ? 100 : Math.min(99.9, Math.round(value * 10) / 10);
+    }
+    merge();
+    return {
+      total,
+      percent: percent2,
+      flush,
+      get available() {
+        return available;
+      },
+      improve(part2, credit) {
+        if (!Number.isFinite(credit) || credit <= best[part2] || totals[part2] === 0) return;
+        best[part2] = Math.min(totals[part2], credit);
+        changed = true;
+        if (!timer) timer = setTimeout(flush, 850);
+      }
+    };
+  }
+
+  // src/performance.js
+  var EARLY = 0.115;
+  var ON_TIME = 0.155;
+  var LATE = 0.28;
+  var REPORT = 0.02;
+  var HIT_MS = 185;
+  var LABEL_MS = 520;
+  var inside = (pick, g) => pick.time >= g.time - EARLY * pick.rate && pick.time <= g.time + LATE * pick.rate;
+  function assess(chart2, key, store = globalThis) {
+    const { song, phrases, groups: groups2 } = chart2, midi = instrument(song);
+    const totals = phrases.map(() => 0), tracker = inputTracker();
+    for (const g of groups2) {
+      g.targets = g.indices.flatMap((i) => {
+        const n = song.notes[i];
+        return n.tech?.ignore || n.tech?.linked ? [] : [{ n, i, midi: midi(n) }];
+      });
+      if (g.targets.length) totals[g.part]++;
+    }
+    const record = masteryRecord(key, totals, store);
+    const feedback = { resolved: /* @__PURE__ */ new Set(), held: /* @__PURE__ */ new Set(), effects: [], serial: 0 };
+    let cursor = 0, from = 0, until = Infinity, last = -Infinity, pick, pass = /* @__PURE__ */ new Map(), tries = 0, hits = 0, late = 0;
+    const latest = Array(6).fill(-Infinity);
+    const keep = (g) => g.rank < phrases[g.part].kept;
+    const pending = (t) => t.n.time >= latest[t.n.string] && !feedback.resolved.has(t.i);
+    function reset(time, end = Infinity, { wrap = false } = {}) {
+      tries = hits = late = 0;
+      from = Math.max(0, time - 1e-3);
+      until = end;
+      last = time;
+      cursor = Math.max(0, indexAt(groups2, from));
+      while (cursor < groups2.length && groups2[cursor].time < from) cursor++;
+      pass = /* @__PURE__ */ new Map();
+      pick = null;
+      latest.fill(-Infinity);
+      feedback.resolved.clear();
+      feedback.held.clear();
+      if (!wrap) feedback.effects.length = 0;
+      feedback.serial++;
+      tracker.reset();
+    }
+    function resolve(g, target, result, rate2, now, animate = true) {
+      const { i, n } = target;
+      if (feedback.resolved.has(i)) return;
+      feedback.resolved.add(i);
+      feedback.serial++;
+      tries++;
+      if (animate && g.time >= latest[n.string]) {
+        latest[n.string] = g.time;
+        const effects = feedback.effects;
+        const prior = effects.findIndex((e) => e.result !== "hit" && e.n.string === n.string);
+        if (prior >= 0) effects.splice(prior, 1);
+        effects.push({ n, result, at: now, duration: result === "hit" ? HIT_MS : LABEL_MS });
+      }
+      if (result === "miss") return;
+      if (result === "late") late++;
+      if (n.sustain) feedback.held.add(i);
+      hits++;
+      const credit = (pass.get(g.part) || 0) + Math.min(1, rate2) / g.targets.length;
+      pass.set(g.part, credit);
+      record.improve(g.part, credit);
+    }
+    function advance2(time, rate2, now, final = false) {
+      last = time;
+      while (cursor < groups2.length) {
+        const g = groups2[cursor];
+        if (g.time >= until || g.time > time) break;
+        if (!final) {
+          if (time < g.time + (LATE + REPORT) * rate2) break;
+          if (pick && (!pick.group || pick.group === g) && inside(pick, g) && now - pick.at < (PICK_WINDOW + REPORT) * 1e3 && g.targets.some(pending)) break;
+        }
+        cursor++;
+        if (!keep(g)) continue;
+        const recent = time - g.time < rate2 * (LATE + LABEL_MS / 1e3);
+        for (const t of g.targets) resolve(g, t, "miss", rate2, now, recent);
+      }
+    }
+    function hear(frame, time, rate2, now) {
+      const signal = tracker.listen(frame, now / 1e3);
+      if (!signal) return;
+      if (pick?.id !== signal.sequence) {
+        pick = { id: signal.sequence, time: time - signal.age * rate2, at: now - signal.age * 1e3, rate: rate2 };
+      }
+      if (!pick.group) {
+        let best = Infinity;
+        for (let i = cursor; i < groups2.length; i++) {
+          const g = groups2[i];
+          if (pick.time < g.time - EARLY * pick.rate || g.time >= until) break;
+          if (!keep(g) || g.time < from || !inside(pick, g) || !g.targets.length) continue;
+          const dt = Math.abs(pick.time - g.time);
+          if (dt >= best) continue;
+          if (!g.targets.some((t) => pending(t) && matches(t, frame, signal, time - g.time, g.targets.length > 1))) continue;
+          best = dt;
+          pick.group = g;
+        }
+      }
+      const group = pick.group;
+      if (!group || !keep(group) || group.time < from || group.time >= until) return;
+      const result = pick.time > group.time + ON_TIME * pick.rate ? "late" : "hit";
+      for (const t of group.targets) {
+        if (pending(t) && matches(t, frame, signal, time - group.time, group.targets.length > 1))
+          resolve(group, t, result, pick.rate, now);
+      }
+    }
+    function reindex(time, end = Infinity) {
+      until = end;
+      last = time;
+      feedback.effects = feedback.effects.filter((f) => f.n.time < time);
+      feedback.serial++;
+    }
+    function sample(now, rate2 = 1) {
+      const effects = feedback.effects;
+      for (let i = effects.length - 1; i >= 0; i--) {
+        if (now - effects[i].at >= effects[i].duration) effects.splice(i, 1);
+      }
+      feedback.now = now;
+      feedback.late = ON_TIME * rate2;
+      return feedback;
+    }
+    reset(0);
+    return {
+      reset,
+      advance: advance2,
+      hear,
+      reindex,
+      sample,
+      record,
+      get last() {
+        return last;
+      },
+      stats: () => ({ hits, late, misses: tries - hits, mastery: record.percent(), available: record.available }),
+      flush: record.flush
+    };
+  }
+
+  // src/practice-speed.js
+  var speedPercent = (x) => Number.isFinite(+x) ? Math.min(200, Math.max(5, Math.round(+x / 5) * 5)) : 100;
+  var atRate = (position2, started2, now, rate2) => position2 + (now - started2) * rate2;
+  function stretchPlayer(onFailure) {
+    let ready, loaded, worklet, mode, queue = Promise.resolve(), pending;
+    function discard(node2) {
+      if (node2 && worklet !== node2) return;
+      ready = null;
+      loaded = null;
+      worklet = null;
+      mode = null;
+    }
+    async function respond(task) {
+      let timer;
+      try {
+        return await Promise.race([task, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Error("Time stretching could not start.")), 6e3);
+        })]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    async function create(ctx2) {
+      const url = assetURL("stretch.js");
+      const { default: factory } = await import(url);
+      factory.moduleUrl = url;
+      const node2 = await factory(ctx2);
+      node2.onprocessorerror = () => {
+        discard(node2);
+        onFailure?.(node2);
+      };
+      return node2;
+    }
+    function prepare(ctx2, buffer) {
+      if (buffer === loaded && worklet) return Promise.resolve(worklet);
+      if (pending?.buffer === buffer) return pending.task;
+      const task = queue.then(async () => {
+        if (buffer === loaded && worklet) return worklet;
+        try {
+          ready ??= create(ctx2);
+          worklet = await respond(ready);
+          if (loaded) await respond(worklet.dropBuffers());
+          loaded = null;
+          const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c).slice());
+          await respond(worklet.addBuffers(channels, channels.map((c) => c.buffer)));
+          loaded = buffer;
+          return worklet;
+        } catch (e) {
+          discard();
+          throw e;
+        }
+      });
+      pending = { buffer, task };
+      queue = task.catch(() => {
+      }).then(() => {
+        if (pending?.task === task) pending = null;
+      });
+      return task;
+    }
+    function release() {
+      pending = null;
+      queue = queue.then(async () => {
+        if (loaded && worklet) await respond(worklet.dropBuffers());
+        loaded = null;
+      }).catch(() => discard());
+    }
+    return {
+      prepare,
+      release,
+      available: (buffer) => loaded === buffer && !!worklet,
+      start(output, when, input, rate2, range) {
+        worklet.connect(output);
+        schedule(when, input, rate2, range, true);
+        return worklet;
+      },
+      owns: (node2) => !!node2 && node2 === worklet,
+      schedule
+    };
+    function schedule(when, input, rate2, range, restart = false) {
+      const blockMs = rate2 <= 0.15 ? 320 : rate2 <= 0.3 ? 160 : 96;
+      if (restart || mode !== blockMs) {
+        mode = blockMs;
+        worklet.configure({ blockMs, intervalMs: Math.min(40, blockMs / 4), splitComputation: true });
+      }
+      worklet.schedule({
+        active: true,
+        output: when,
+        input,
+        rate: rate2,
+        semitones: 0,
+        loopStart: range?.a ?? 0,
+        loopEnd: range?.b ?? 0
+      });
+    }
+  }
+  function mountSpeed(row, change) {
+    const group = document.createElement("div");
+    group.className = "practice-pop speed-control";
+    group.innerHTML = '<button type="button" id="speedButton" aria-expanded="false" aria-controls="speedEditor" title="Practice speed \xB7 pitch stays the same">Speed <b>100%</b><span aria-hidden="true">\u2304</span></button><div class="practice-card" id="speedEditor" hidden><div class="practice-line"><label for="songSpeed">Song speed</label><output for="songSpeed">100%</output></div><div class="speed-adjust"><button type="button" data-step="-5" aria-label="Decrease speed by 5 percent">\u2212</button><input id="songSpeed" type="range" min="5" max="200" step="5" value="100"><button type="button" data-step="5" aria-label="Increase speed by 5 percent">+</button></div><div class="quick-rates">' + [5, 25, 50, 75, 100, 125, 150, 200].map((v) => '<button type="button" data-rate="' + v + '">' + v + "%</button>").join("") + '</div><p id="speedInfo" role="status">Pitch stays the same. Select 100% for normal speed.</p></div>';
+    row.append(group);
+    const button2 = group.querySelector("#speedButton"), editor = group.querySelector("#speedEditor");
+    const input = group.querySelector("input"), out = group.querySelector("output"), info = group.querySelector("p");
+    const normal = info.textContent;
+    const rates = group.querySelectorAll("[data-rate]");
+    function show(value, message = normal) {
+      input.value = value;
+      input.setAttribute("aria-valuetext", value + "%");
+      out.value = button2.querySelector("b").textContent = value + "%";
+      button2.setAttribute("aria-label", "Practice speed " + value + "%");
+      button2.classList.toggle("adjusted", value !== 100);
+      for (const b of rates) b.setAttribute("aria-pressed", String(+b.dataset.rate === value));
+      info.textContent = message;
+    }
+    function set(v) {
+      const value = speedPercent(v);
+      show(value);
+      change(value);
+    }
+    const close = () => {
+      editor.hidden = true;
+      button2.setAttribute("aria-expanded", "false");
+    };
+    function positionCard() {
+      if (editor.hidden) return;
+      const left = button2.getBoundingClientRect().left;
+      editor.style.setProperty("--nudge", Math.min(0, innerWidth - left - editor.getBoundingClientRect().width - 10) + "px");
+    }
+    window.addEventListener("resize", positionCard);
+    button2.onclick = () => {
+      if (!editor.hidden) {
+        close();
+        return;
+      }
+      editor.hidden = false;
+      button2.setAttribute("aria-expanded", "true");
+      positionCard();
+      input.focus({ preventScroll: true });
+    };
+    input.oninput = () => set(input.value);
+    input.ondblclick = () => set(100);
+    for (const b of rates) b.onclick = () => set(b.dataset.rate);
+    for (const b of group.querySelectorAll("[data-step]")) b.onclick = () => set(+input.value + +b.dataset.step);
+    document.addEventListener("pointerdown", (e) => {
+      if (!group.contains(e.target)) close();
+    });
+    group.addEventListener("focusout", (e) => {
+      if (e.relatedTarget && !group.contains(e.relatedTarget)) close();
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !editor.hidden) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        close();
+        button2.focus();
+      }
+    }, true);
+    show(100);
+    return { show, close };
   }
 
   // src/monitor-route.js
@@ -3647,7 +4525,7 @@
     const title2 = document.createElement("h2");
     title2.textContent = "Song data";
     const summary = document.createElement("p"), coverage = document.createElement("p"), warnings = document.createElement("p");
-    coverage.textContent = "The full-difficulty highway uses the notes, techniques, hand shapes, anchors, phrases, beat timing and scroll density. Song presets switch the simulated amp, cabinet, microphone, pedals and rack effects. Other difficulties, lyrics, events and additional metadata remain in the song data.";
+    coverage.textContent = "The highway uses the chart\u2019s timing, notes, techniques, hand shapes, anchors, capo and scroll density. Practice mode uses the available difficulty levels to prioritize notes. Song presets control the amp and effects. Export retains all levels, lyrics, events and additional metadata.";
     const original = document.createElement("button");
     original.textContent = "Download original PSARC";
     const decoded = document.createElement("button");
@@ -3703,7 +4581,7 @@
   var format2 = (value) => value.toFixed(2) + "\xD7";
   function mountSpacing($2, apply) {
     const slider = $2("noteSpacing"), marker = $2("spacingMarker"), reset = $2("spacingReset"), out = $2("spacingValue");
-    let chart, range;
+    let chart2, range;
     function setValue() {
       const value = slider.valueAsNumber;
       const atDefault = value === range.value;
@@ -3713,8 +4591,8 @@
       apply(atDefault ? "song" : value);
     }
     function sync(next, density) {
-      if (chart === next && range?.density === density) return;
-      chart = next;
+      if (chart2 === next && range?.density === density) return;
+      chart2 = next;
       range = spacingRange(density);
       const { min, max, value } = range;
       slider.min = min;
@@ -3794,7 +4672,7 @@
   function mountNotationGuide() {
     const dialog = document.createElement("dialog");
     dialog.id = "notationDialog";
-    dialog.innerHTML = '<button class="close" aria-label="Close notation guide">\xD7</button><div class="eyebrow">READ THE HIGHWAY</div><h2>Every mark has a meaning.</h2><div class="notation-grid"></div><p>Slides follow a curved path to the destination fret. Unpitched slides taper away. Bends rise or fall from the string; chevrons show their size. Wavy tails mean vibrato; zigzag tails mean tremolo picking. These cues can combine.</p><p>An empty teal chord panel repeats the previous chord. Its crossed version means mute the strum; white crosses indicate fret-hand muting. Purple ghost shapes show arpeggio fingering. Bright outer borders mark accents.</p><p>Technique symbols are displayed from your song file. Technique execution and chords are not scored.</p>';
+    dialog.innerHTML = '<button class="close" aria-label="Close notation guide">\xD7</button><div class="eyebrow">READ THE HIGHWAY</div><h2>Every mark has a meaning.</h2><div class="notation-grid"></div><p>Slides follow a curved path to the destination fret. Unpitched slides taper away. Bends rise or fall from the string; chevrons show their size. Wavy tails mean vibrato; zigzag tails mean tremolo picking. These cues can combine.</p><p>An empty teal chord panel repeats the previous chord. Its crossed version means mute the strum; white crosses indicate fret-hand muting. Purple ghost shapes show arpeggio fingering. Bright outer borders mark accents.</p><p>A silver clamp marks the capo fret. Play open strings against the capo. On-time hits flash. A correct note played a little behind the beat shows \u201Clate\u201D and still counts as a hit. Wrong or unplayed notes show \u201Cmiss\u201D. Chords get partial credit. Technique symbols guide your playing, but execution of each technique is not graded.</p>';
     const items = [["hammer", "Hammer-on"], ["pull", "Pull-off"], ["palmMute", "Palm mute"], ["fretMute", "Fret-hand mute"], ["harmonic", "Natural harmonic"], ["pinch", "Pinch harmonic"], ["tap", "Tap"], ["slap", "Slap"], ["pop", "Pop"]];
     for (const [kind, label3] of items) {
       const item = document.createElement("div"), c = document.createElement("canvas");
@@ -3919,7 +4797,7 @@
     const uuid = _lut[d0 & 255] + _lut[d0 >> 8 & 255] + _lut[d0 >> 16 & 255] + _lut[d0 >> 24 & 255] + "-" + _lut[d1 & 255] + _lut[d1 >> 8 & 255] + "-" + _lut[d1 >> 16 & 15 | 64] + _lut[d1 >> 24 & 255] + "-" + _lut[d2 & 63 | 128] + _lut[d2 >> 8 & 255] + "-" + _lut[d2 >> 16 & 255] + _lut[d2 >> 24 & 255] + _lut[d3 & 255] + _lut[d3 >> 8 & 255] + _lut[d3 >> 16 & 255] + _lut[d3 >> 24 & 255];
     return uuid.toLowerCase();
   }
-  function clamp3(value, min, max) {
+  function clamp4(value, min, max) {
     return Math.max(min, Math.min(max, value));
   }
   function euclideanModulo(n, m) {
@@ -4083,7 +4961,7 @@
      * @param {number} max - The max value.
      * @return {number} The clamped value.
      */
-    clamp: clamp3,
+    clamp: clamp4,
     /**
      * Computes the Euclidean modulo of the given parameters that
      * is `( ( n % m ) + m ) % m`.
@@ -4608,8 +5486,8 @@
      * @return {Vector2} A reference to this vector.
      */
     clamp(min, max) {
-      this.x = clamp3(this.x, min.x, max.x);
-      this.y = clamp3(this.y, min.y, max.y);
+      this.x = clamp4(this.x, min.x, max.x);
+      this.y = clamp4(this.y, min.y, max.y);
       return this;
     }
     /**
@@ -4623,8 +5501,8 @@
      * @return {Vector2} A reference to this vector.
      */
     clampScalar(minVal, maxVal) {
-      this.x = clamp3(this.x, minVal, maxVal);
-      this.y = clamp3(this.y, minVal, maxVal);
+      this.x = clamp4(this.x, minVal, maxVal);
+      this.y = clamp4(this.y, minVal, maxVal);
       return this;
     }
     /**
@@ -4639,7 +5517,7 @@
      */
     clampLength(min, max) {
       const length = this.length();
-      return this.divideScalar(length || 1).multiplyScalar(clamp3(length, min, max));
+      return this.divideScalar(length || 1).multiplyScalar(clamp4(length, min, max));
     }
     /**
      * The components of this vector are rounded down to the nearest integer value.
@@ -4764,7 +5642,7 @@
       const denominator = Math.sqrt(this.lengthSq() * v.lengthSq());
       if (denominator === 0) return Math.PI / 2;
       const theta = this.dot(v) / denominator;
-      return Math.acos(clamp3(theta, -1, 1));
+      return Math.acos(clamp4(theta, -1, 1));
     }
     /**
      * Computes the distance from the given vector to this instance.
@@ -5255,7 +6133,7 @@
      * @return {number} The angle in radians.
      */
     angleTo(q) {
-      return 2 * Math.acos(Math.abs(clamp3(this.dot(q), -1, 1)));
+      return 2 * Math.acos(Math.abs(clamp4(this.dot(q), -1, 1)));
     }
     /**
      * Rotates this quaternion by a given angular step to the given quaternion.
@@ -5970,9 +6848,9 @@
      * @return {Vector3} A reference to this vector.
      */
     clamp(min, max) {
-      this.x = clamp3(this.x, min.x, max.x);
-      this.y = clamp3(this.y, min.y, max.y);
-      this.z = clamp3(this.z, min.z, max.z);
+      this.x = clamp4(this.x, min.x, max.x);
+      this.y = clamp4(this.y, min.y, max.y);
+      this.z = clamp4(this.z, min.z, max.z);
       return this;
     }
     /**
@@ -5986,9 +6864,9 @@
      * @return {Vector3} A reference to this vector.
      */
     clampScalar(minVal, maxVal) {
-      this.x = clamp3(this.x, minVal, maxVal);
-      this.y = clamp3(this.y, minVal, maxVal);
-      this.z = clamp3(this.z, minVal, maxVal);
+      this.x = clamp4(this.x, minVal, maxVal);
+      this.y = clamp4(this.y, minVal, maxVal);
+      this.z = clamp4(this.z, minVal, maxVal);
       return this;
     }
     /**
@@ -6003,7 +6881,7 @@
      */
     clampLength(min, max) {
       const length = this.length();
-      return this.divideScalar(length || 1).multiplyScalar(clamp3(length, min, max));
+      return this.divideScalar(length || 1).multiplyScalar(clamp4(length, min, max));
     }
     /**
      * The components of this vector are rounded down to the nearest integer value.
@@ -6214,7 +7092,7 @@
       const denominator = Math.sqrt(this.lengthSq() * v.lengthSq());
       if (denominator === 0) return Math.PI / 2;
       const theta = this.dot(v) / denominator;
-      return Math.acos(clamp3(theta, -1, 1));
+      return Math.acos(clamp4(theta, -1, 1));
     }
     /**
      * Computes the distance from the given vector to this instance.
@@ -8795,7 +9673,7 @@
       const m31 = te[2], m32 = te[6], m33 = te[10];
       switch (order) {
         case "XYZ":
-          this._y = Math.asin(clamp3(m13, -1, 1));
+          this._y = Math.asin(clamp4(m13, -1, 1));
           if (Math.abs(m13) < 0.9999999) {
             this._x = Math.atan2(-m23, m33);
             this._z = Math.atan2(-m12, m11);
@@ -8805,7 +9683,7 @@
           }
           break;
         case "YXZ":
-          this._x = Math.asin(-clamp3(m23, -1, 1));
+          this._x = Math.asin(-clamp4(m23, -1, 1));
           if (Math.abs(m23) < 0.9999999) {
             this._y = Math.atan2(m13, m33);
             this._z = Math.atan2(m21, m22);
@@ -8815,7 +9693,7 @@
           }
           break;
         case "ZXY":
-          this._x = Math.asin(clamp3(m32, -1, 1));
+          this._x = Math.asin(clamp4(m32, -1, 1));
           if (Math.abs(m32) < 0.9999999) {
             this._y = Math.atan2(-m31, m33);
             this._z = Math.atan2(-m12, m22);
@@ -8825,7 +9703,7 @@
           }
           break;
         case "ZYX":
-          this._y = Math.asin(-clamp3(m31, -1, 1));
+          this._y = Math.asin(-clamp4(m31, -1, 1));
           if (Math.abs(m31) < 0.9999999) {
             this._x = Math.atan2(m32, m33);
             this._z = Math.atan2(m21, m11);
@@ -8835,7 +9713,7 @@
           }
           break;
         case "YZX":
-          this._z = Math.asin(clamp3(m21, -1, 1));
+          this._z = Math.asin(clamp4(m21, -1, 1));
           if (Math.abs(m21) < 0.9999999) {
             this._x = Math.atan2(-m23, m22);
             this._y = Math.atan2(-m31, m11);
@@ -8845,7 +9723,7 @@
           }
           break;
         case "XZY":
-          this._z = Math.asin(-clamp3(m12, -1, 1));
+          this._z = Math.asin(-clamp4(m12, -1, 1));
           if (Math.abs(m12) < 0.9999999) {
             this._x = Math.atan2(m32, m22);
             this._y = Math.atan2(m13, m11);
@@ -10203,8 +11081,8 @@
      */
     setHSL(h, s, l, colorSpace = ColorManagement.workingColorSpace) {
       h = euclideanModulo(h, 1);
-      s = clamp3(s, 0, 1);
-      l = clamp3(l, 0, 1);
+      s = clamp4(s, 0, 1);
+      l = clamp4(l, 0, 1);
       if (s === 0) {
         this.r = this.g = this.b = l;
       } else {
@@ -10390,7 +11268,7 @@
      */
     getHex(colorSpace = SRGBColorSpace) {
       ColorManagement.workingToColorSpace(_color.copy(this), colorSpace);
-      return Math.round(clamp3(_color.r * 255, 0, 255)) * 65536 + Math.round(clamp3(_color.g * 255, 0, 255)) * 256 + Math.round(clamp3(_color.b * 255, 0, 255));
+      return Math.round(clamp4(_color.r * 255, 0, 255)) * 65536 + Math.round(clamp4(_color.g * 255, 0, 255)) * 256 + Math.round(clamp4(_color.b * 255, 0, 255));
     }
     /**
      * Returns the hexadecimal value of this color as a string (for example, 'FFFFFF').
@@ -12012,18 +12890,18 @@
      * @return {Object} The parsed track name as an object.
      */
     static parseTrackName(trackName) {
-      const matches = _trackRe.exec(trackName);
-      if (matches === null) {
+      const matches2 = _trackRe.exec(trackName);
+      if (matches2 === null) {
         throw new Error("PropertyBinding: Cannot parse trackName: " + trackName);
       }
       const results = {
         // directoryName: matches[ 1 ], // (tschw) currently unused
-        nodeName: matches[2],
-        objectName: matches[3],
-        objectIndex: matches[4],
-        propertyName: matches[5],
+        nodeName: matches2[2],
+        objectName: matches2[3],
+        objectIndex: matches2[4],
+        propertyName: matches2[5],
         // required
-        propertyIndex: matches[6]
+        propertyIndex: matches2[6]
       };
       const lastDot = results.nodeName && results.nodeName.lastIndexOf(".");
       if (lastDot !== void 0 && lastDot !== -1) {
@@ -13143,41 +14021,11 @@
     return { gap, top, center, slope };
   }
 
-  // src/techniques.js
-  var MASK = { FRET_MUTE: 8, TREMOLO: 16, HARMONIC: 32, PALM_MUTE: 64, SLAP: 128, POP: 256, HAMMER: 512, PULL: 1024, SLIDE: 2048, BEND: 4096, SUSTAIN: 8192, TAP: 16384, PINCH: 32768, VIBRATO: 65536, MUTE: 131072, IGNORE: 262144, DENSE: 2097152, UNPITCHED: 4194304, CHORD_NOTES: 16777216, ACCENT: 67108864, PARENT: 134217728, CHILD: 268435456, ARPEGGIO: 536870912, STRUM: 2147483648 };
-  var has = (mask, flag) => (mask >>> 0 & flag) !== 0;
-  function techniques(n) {
-    const mask = n.mask >>> 0;
-    return { hammer: has(mask, MASK.HAMMER), pull: has(mask, MASK.PULL), palmMute: has(mask, MASK.PALM_MUTE), fretMute: has(mask, MASK.FRET_MUTE | MASK.MUTE), harmonic: has(mask, MASK.HARMONIC), pinch: has(mask, MASK.PINCH), tap: has(mask, MASK.TAP), slap: has(mask, MASK.SLAP), pop: has(mask, MASK.POP), accent: has(mask, MASK.ACCENT), tremolo: has(mask, MASK.TREMOLO), vibrato: has(mask, MASK.VIBRATO) || n.vibrato > 0, ignore: has(mask, MASK.IGNORE), linked: has(mask, MASK.CHILD) };
-  }
-  function bendAt(n, age) {
-    const points = n.bends || [], t = n.time + age;
-    if (!points.length) return (n.bend || 0) * Math.min(1, age / Math.max(1e-3, n.sustain * 0.65));
-    let prev = { time: n.time, step: 0 };
-    for (const p of points) {
-      if (p.time > t) {
-        const u = Math.max(0, Math.min(1, (t - prev.time) / Math.max(1e-5, p.time - prev.time)));
-        return prev.step + (p.step - prev.step) * u;
-      }
-      prev = p;
-    }
-    return prev.step;
-  }
-  function tailPoint(n, age, gap = 1) {
-    const u = Math.max(0, Math.min(1, age / Math.max(1e-3, n.sustain))), smooth = u * u * (3 - 2 * u), tech = n.tech || techniques(n);
-    const end = n.slide >= 0 ? n.slide : n.slideUnpitchTo;
-    let x = end >= 0 ? (end - n.fret) * smooth : 0;
-    let y = bendAt(n, age) * gap * 1.04 * (n.string < 2 ? -1 : 1);
-    if (tech.tremolo) x += Math.asin(Math.sin(age * Math.PI * 24)) * 2 / Math.PI * 0.15;
-    if (tech.vibrato) y += Math.sin(age * Math.PI * 12) * gap * 0.12;
-    return { x, y, taper: n.slideUnpitchTo >= 0 && n.slide < 0 ? Math.max(0.015, 1 - u * u) : 1 };
-  }
-
   // src/speaker-input.js
-  var clamp4 = (x) => Math.max(0, Math.min(1, x));
+  var clamp5 = (x) => Math.max(0, Math.min(1, x));
   var TRACE_SIZE = 144;
   function createSpeakerInput() {
-    let analyser, buffer, rate, lastTime, state, source2;
+    let analyser, buffer, rate2, lastTime, state, source2;
     function reset() {
       state = {
         level: 0,
@@ -13202,9 +14050,9 @@
     }
     function connect2(context2, input) {
       disconnect();
-      rate = context2.sampleRate;
+      rate2 = context2.sampleRate;
       analyser = context2.createAnalyser();
-      analyser.fftSize = 2 ** Math.ceil(Math.log2(rate * 0.04));
+      analyser.fftSize = 2 ** Math.ceil(Math.log2(rate2 * 0.04));
       buffer = new Float32Array(analyser.fftSize);
       source2 = input;
       input.connect(analyser);
@@ -13218,17 +14066,17 @@
       const dt = lastTime === void 0 ? 1 / 60 : Math.max(0, Math.min(0.12, (now - lastTime) / 1e3));
       lastTime = now;
       analyser.getFloatTimeDomainData(buffer);
-      return traceInput(state, buffer, rate, dt);
+      return traceInput(state, buffer, rate2, dt);
     }
     return { connect: connect2, disconnect, reset, sample };
   }
-  function traceInput(s, x, rate, dt) {
-    const end = x.length, start = end - Math.round(0.016 * rate);
+  function traceInput(s, x, rate2, dt) {
+    const end = x.length, start = end - Math.round(0.016 * rate2);
     let dc = 0;
     for (let i = 0; i < end; i++) dc += x[i];
     dc /= end;
     let peak = 0, power = 0, bass = 0, treble = 0, low = 0;
-    const mix = 1 - Math.exp(-2 * Math.PI * 240 / rate);
+    const mix = 1 - Math.exp(-2 * Math.PI * 240 / rate2);
     for (let i = 0; i < end; i++) {
       const v = x[i] - dc;
       low += mix * (v - low);
@@ -13241,9 +14089,9 @@
     const rms = Math.sqrt(power / (end - start));
     const amount = 0.78 * rms + 0.22 * peak;
     const open = amount > (s.level > 0.06 ? 16e-4 : 3e-3);
-    const target = open ? clamp4((20 * Math.log10(amount) + 57) / 46) : 0;
+    const target = open ? clamp5((20 * Math.log10(amount) + 57) / 46) : 0;
     const rise = Math.max(0, target - s.level);
-    s.attack = Math.max(clamp4(rise * 1.9), s.attack * Math.exp(-dt / 0.085));
+    s.attack = Math.max(clamp5(rise * 1.9), s.attack * Math.exp(-dt / 0.085));
     s.level += (target - s.level) * (1 - Math.exp(-dt / (rise > 0 ? 8e-3 : 0.092)));
     if (!open && s.level < 7e-3) {
       if (s.level) {
@@ -13256,10 +14104,10 @@
     if (open) {
       const strength = Math.sqrt(Math.max(power, 1e-12));
       const approach = 1 - Math.exp(-dt / 0.036);
-      s.bass += (clamp4(Math.sqrt(bass) / strength) - s.bass) * approach;
-      s.treble += (clamp4(Math.sqrt(treble) / strength) - s.treble) * approach;
-      const span = Math.floor(rate * 0.024);
-      const latest = end - span - 1, earliest = Math.max(0, latest - Math.floor(rate * 0.014));
+      s.bass += (clamp5(Math.sqrt(bass) / strength) - s.bass) * approach;
+      s.treble += (clamp5(Math.sqrt(treble) / strength) - s.treble) * approach;
+      const span = Math.floor(rate2 * 0.024);
+      const latest = end - span - 1, earliest = Math.max(0, latest - Math.floor(rate2 * 0.014));
       let offset = latest;
       for (let i = latest; i > earliest; i--) {
         if (x[i - 1] <= dc && x[i] > dc) {
@@ -13281,7 +14129,7 @@
           sum += v2;
         }
         const v = sum / Math.max(1, count);
-        const edge = clamp4(Math.min(k, TRACE_SIZE - k) / 8);
+        const edge = clamp5(Math.min(k, TRACE_SIZE - k) / 8);
         s.low[k] += (edge * Math.tanh((low * 0.85 + v * 0.35) * scale2) - s.low[k]) * smoothing;
         s.high[k] += (edge * Math.tanh((v * 1.35 - low * 0.75) * scale2) - s.high[k]) * smoothing;
       }
@@ -13490,7 +14338,7 @@
   }
 
   // src/paint.js
-  var clamp5 = (v, min, max) => Math.max(min, Math.min(max, v));
+  var clamp6 = (v, min, max) => Math.max(min, Math.min(max, v));
   function path(c, pts, fill, stroke, width = 1) {
     c.beginPath();
     c.moveTo(pts[0].x, pts[0].y);
@@ -13548,7 +14396,7 @@
 
   // src/neck.js
   var dots = [3, 5, 7, 9, 12, 15, 17, 19, 21, 24];
-  function neck(c, view, front, colors, active) {
+  function neck(c, view, front, colors, active, capo = 0) {
     const { project: P, top, gap, width } = view;
     const start = P(0.5, top + gap * 0.48, 0), end = P(24.5, top + gap * 0.48, 0);
     const bottom = P(12, 0, 0);
@@ -13557,12 +14405,12 @@
     path(c, [start, end, P(24.5, -gap * 1.5, 0), P(0.5, -gap * 1.5, 0)], shadow);
     const pitch2 = P(2, 0, 0).x - P(1, 0, 0).x;
     const spacing = Math.abs(P(12, gap, 0).y - bottom.y);
-    const size = clamp5(Math.min(spacing * 0.8, pitch2 * 0.47), 10, 42);
+    const size = clamp6(Math.min(spacing * 0.8, pitch2 * 0.47), 10, 42);
     for (const f of dots) {
       const p = P(f, gap * 0.5, 0);
       if (p.x < -size || p.x > width + size) continue;
       const lit = front.left < f && f < front.right;
-      const r = clamp5(spacing * 0.19, 1.8, 11);
+      const r = clamp6(spacing * 0.19, 1.8, 11);
       for (const dx of f % 12 === 0 ? [-1.45, 1.45] : [0]) {
         c.beginPath();
         c.arc(p.x + dx * r, p.y, r, 0, Math.PI * 2);
@@ -13575,7 +14423,7 @@
     }
     for (let s = 0; s < 6; s++) {
       const y = (5 - s) * gap, a = P(0.5, y, 0), b = P(24.5, y, 0), color = colors[s];
-      const sw = clamp5(spacing * (0.115 - s * 0.011), 1, 7);
+      const sw = clamp6(spacing * (0.115 - s * 0.011), 1, 7);
       const playing2 = active.has(s);
       c.save();
       for (const [w, alpha] of [[5, 0.045], [2.6, 0.085], [1.45, 0.21]]) {
@@ -13595,7 +14443,7 @@
     for (let fret = 1; fret <= 25; fret++) {
       const x = fret - 0.5, a = P(x, top + gap * 0.42, 0), b = P(x, -gap * 0.45, 0);
       if (Math.max(a.x, b.x) < -10 || Math.min(a.x, b.x) > width + 10) continue;
-      const w = clamp5(pitch2 * 0.073, 2.5, 14);
+      const w = clamp6(pitch2 * 0.073, 2.5, 14);
       const lit = x >= front.left - 0.1 && x <= front.right + 0.1;
       line(c, a, b, "#06050a", w);
       const inset = (pt) => ({ x: pt.x + w * 0.17, y: pt.y });
@@ -13605,22 +14453,121 @@
       if (fret > 24) break;
       const p = P(fret, ...fretRow(gap));
       const focused = fret >= front.left && fret < front.right;
-      if (focused || dots.includes(fret) || fret === 1) {
+      if (focused || dots.includes(fret) || fret === 1 || fret === capo) {
         if (focused) glow(c, p.x, p.y, size * 1.2, size * 0.78, "#f5992126");
-        label2(c, String(fret), p.x, p.y, focused ? size : size * 0.86, focused ? "#ffc14e" : "#4e9c9e");
+        label2(c, String(fret), p.x, p.y, focused ? size : size * 0.86, fret === capo ? "#ffde9c" : focused ? "#ffc14e" : "#4e9c9e");
       }
     }
     const rails = (position2, opacity) => {
       c.globalAlpha = opacity;
       for (const x of [position2.left, position2.right]) {
         const a = P(x, top + gap * 0.55, 0), b = P(x, -gap * 0.55, 0);
-        const w = clamp5(pitch2 * 0.043, 1.5, 9);
+        const w = clamp6(pitch2 * 0.043, 1.5, 9);
         for (const [factor, color] of [[5, "#ff42651c"], [3, "#fa594632"], [1.9, "#ff943d6b"], [1.3, "#ff9348"], [0.62, "#fffce3"]])
           line(c, a, b, gradient(c, a.x, a.y, b.x, b.y, "#fff7e000", color, color, color, "#fff7e000"), w * factor);
       }
     };
     rails(front, 1 - (front.mix || 0));
     if (front.mix) rails(front.other, front.mix);
+    c.restore();
+  }
+
+  // src/fret-feedback.js
+  function playFeedback(c, view, focus, colors, feedback, reduced = false) {
+    if (!feedback?.effects.length) return;
+    const { gap, project: P } = view;
+    for (const { n, result, at, duration } of feedback.effects) {
+      const u = (feedback.now - at) / duration;
+      if (u < 0 || u >= 1) continue;
+      const hit = result === "hit";
+      const f = n.fret ? null : focusAt(focus, n.time);
+      const x = n.fret || (f.left + f.right) / 2;
+      const y = (5 - n.string) * gap + (hit ? tailPoint(n, 0, gap).y : 0);
+      const p = P(x, y, 0), q = P(x + 1, y, 0);
+      const h = Math.abs(P(x, y + gap, 0).y - p.y);
+      const pitch2 = q.x - p.x, ink = colors[n.string];
+      c.save();
+      c.translate(p.x, p.y);
+      c.rotate(Math.atan2(q.y - p.y, q.x - p.x));
+      c.lineCap = "round";
+      if (hit) {
+        const a = 1 - (1 - u) ** 3, r = clamp6(Math.min(h * 0.38, pitch2 * 0.21), 4, 19);
+        c.globalAlpha = (1 - u) ** 1.5;
+        glow(c, 0, 0, r * 2.25, r * 1.85, ink + "ad");
+        c.strokeStyle = "#fcffed";
+        c.lineWidth = Math.max(1.3, r * 0.2);
+        c.beginPath();
+        c.arc(0, 0, r * (reduced ? 0.76 : 0.28 + a * 0.96), 0, Math.PI * 2);
+        c.stroke();
+        if (!reduced) {
+          for (let i = 0; i < 6; i++) {
+            const t = i * Math.PI / 3 + 0.12, dx = Math.cos(t) * r, dy = Math.sin(t) * r;
+            const k = 0.55 + 1.15 * a;
+            line(c, { x: dx * k, y: dy * k }, { x: dx * (k + 0.38), y: dy * (k + 0.38) }, "#fff9d6", Math.max(1.5, r * 0.19));
+          }
+        }
+      } else {
+        const size = Math.round(clamp6(Math.min(h * 0.58, pitch2 * 0.34), 11, 26));
+        const width = Math.max(22, pitch2 * 0.9);
+        const t = clamp6((1 - u) * 2, 0, 1), fade2 = t * t * (3 - 2 * t);
+        c.font = "700 " + size + "px Arial, sans-serif";
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.lineJoin = "round";
+        c.globalAlpha = 0.94 * fade2;
+        c.lineWidth = Math.max(2.5, size * 0.2);
+        c.strokeStyle = "#0b0814";
+        c.strokeText(result, 0, 0, width);
+        c.globalAlpha = 0.8 * fade2;
+        c.fillStyle = ink;
+        c.fillText(result, 0, 0, width);
+      }
+      c.restore();
+    }
+  }
+  function drawCapo(c, view, capo) {
+    if (!(capo > 0 && capo <= 24)) return;
+    const { gap, top, project: P, width } = view;
+    const x = capo + 0.24;
+    const a = P(x, top + gap * 0.32, 0), b = P(x, -gap * 0.32, 0);
+    const w = clamp6((P(x + 1, 0, 0).x - b.x) * 0.235, 6, 31), h = Math.hypot(b.y - a.y, b.x - a.x);
+    if (a.x < -w || a.x > width + w) return;
+    c.save();
+    c.translate(a.x, a.y);
+    c.rotate(-Math.atan2(b.x - a.x, b.y - a.y));
+    const bar = (x2, y, width2, height, r, fill, stroke) => {
+      c.beginPath();
+      c.roundRect(x2, y, width2, height, r);
+      c.fillStyle = fill;
+      c.fill();
+      if (stroke) {
+        c.strokeStyle = stroke;
+        c.lineWidth = Math.max(1, w * 0.065);
+        c.stroke();
+      }
+    };
+    c.shadowColor = "#000b";
+    c.shadowBlur = w * 0.52;
+    c.shadowOffsetX = -w * 0.16;
+    c.shadowOffsetY = w * 0.18;
+    bar(-w * 0.68, 0, 1.36 * w, h, 0.27 * w, "#161720", "#06080c");
+    c.shadowColor = "transparent";
+    c.shadowOffsetX = c.shadowOffsetY = 0;
+    const steel = gradient(c, -w * 0.54, 0, w * 0.52, 0, "#656675", "#d6e5e9", "#fcfeef", "#a7bbc4", "#72828f", "#263540");
+    bar(-w * 0.54, -w * 0.12, 1.08 * w, h + w * 0.24, 0.26 * w, steel, "#12141f");
+    bar(-w * 0.16, w * 0.5, w * 0.27, Math.max(2, h - w), w * 0.1, "#536471a8");
+    for (const y of [0, h]) {
+      bar(-w * 0.67, y - w * 0.29, w * 1.34, w * 0.65, w * 0.19, "#30404b", "#0a1014");
+      bar(-w * 0.52, y - w * 0.18, w * 1.04, w * 0.22, w * 0.08, "#ffcf76");
+    }
+    c.beginPath();
+    c.arc(0, 0, w * 0.34, 0, Math.PI * 2);
+    c.fillStyle = steel;
+    c.fill();
+    c.lineWidth = 1.4;
+    c.strokeStyle = "#101819";
+    c.stroke();
+    line(c, { x: -w * 0.13, y: 0.12 * w }, { x: w * 0.13, y: -w * 0.12 }, "#243342", w * 0.105);
     c.restore();
   }
 
@@ -13636,7 +14583,7 @@
     for (let f = 0.5; f <= 24.5; f++) {
       const a = point(f, time), b = point(f, far);
       if (Math.max(a.x, b.x) < 0 || Math.min(a.x, b.x) > width) continue;
-      line(c, a, b, gradient(c, a.x, a.y, b.x, b.y, "#419eac33", "#58c5d144", "#669dab08"), clamp5(width * 1e-3, 1, 2.5));
+      line(c, a, b, gradient(c, a.x, a.y, b.x, b.y, "#419eac33", "#58c5d144", "#669dab08"), clamp6(width * 1e-3, 1, 2.5));
     }
     const sections = [[{ t: time, ...front }]];
     const times = [far], cuts = /* @__PURE__ */ new Map();
@@ -13691,9 +14638,9 @@
       for (const side of [-1, 1]) {
         const offset = (f) => side < 0 ? f.left : f.right;
         for (let j = 0; j < 3; j++) {
-          const edge = (f) => clamp5(offset(f) + side * (j + 1), 0.5, 24.5);
-          lane((f) => clamp5(offset(f) + side * j, 0.5, 24.5), edge, ["#03233776", "#0922355e", "#09192942"][j]);
-          path(c, samples.map((f) => point(edge(f), f.t)), null, ["#419eac77", "#3f919c55", "#337e8933"][j], clamp5(width * 98e-5, 0.65, 1.8));
+          const edge = (f) => clamp6(offset(f) + side * (j + 1), 0.5, 24.5);
+          lane((f) => clamp6(offset(f) + side * j, 0.5, 24.5), edge, ["#03233776", "#0922355e", "#09192942"][j]);
+          path(c, samples.map((f) => point(edge(f), f.t)), null, ["#419eac77", "#3f919c55", "#337e8933"][j], clamp6(width * 98e-5, 0.65, 1.8));
         }
       }
       const left = samples.map((f) => point(f.left, f.t)), right = samples.map((f) => point(f.right, f.t));
@@ -13706,19 +14653,19 @@
         const a = point(f, time), b = point(f + 1, time), u = point(f, far), v = point(f + 1, far);
         path(c, [a, b, v, u], pool(f, a, b));
         const bright = gradient(c, a.x, a.y, u.x, u.y, "#0586af4a", "#20d5ffc9", "#35e1ffbe", "#25cbe444");
-        line(c, a, u, "#14acce22", clamp5(width * 5e-3, 2, 8));
-        line(c, a, u, bright, clamp5(width * 14e-4, 1, 2.3));
+        line(c, a, u, "#14acce22", clamp6(width * 5e-3, 2, 8));
+        line(c, a, u, bright, clamp6(width * 14e-4, 1, 2.3));
       }
       c.fillStyle = gradient(c, 0, y, 0, y + h, "#06102085", "#1438540b", "#080d1b42");
       c.fillRect(0, 0, width, view.height);
       c.restore();
       for (const edge of [left, right]) {
-        path(c, edge, null, "#00d4ff2e", clamp5(width * 45e-4, 2, 8));
-        path(c, edge, null, gradient(c, 0, y, 0, y + h, "#76eaf73b", "#39edffed", "#0be6fff8", "#07647f77"), clamp5(width * 18e-4, 1.1, 3));
+        path(c, edge, null, "#00d4ff2e", clamp6(width * 45e-4, 2, 8));
+        path(c, edge, null, gradient(c, 0, y, 0, y + h, "#76eaf73b", "#39edffed", "#0be6fff8", "#07647f77"), clamp6(width * 18e-4, 1.1, 3));
       }
       for (const j of [0, samples.length - 1]) {
         if (samples[j].t !== time && samples[j].t !== far)
-          line(c, left[j], right[j], "#69deee79", clamp5(width * 13e-4, 1, 2.2));
+          line(c, left[j], right[j], "#69deee79", clamp6(width * 13e-4, 1, 2.2));
       }
     }
     for (let i = Math.max(0, indexAt(song.beats, time)); i < song.beats.length; i++) {
@@ -13726,7 +14673,7 @@
       if (b.time < time) continue;
       if (b.time > far) break;
       const f = focusAt(focus, b.time), a = point(f.left, b.time), d = point(f.right, b.time);
-      const weight = clamp5((d.x - a.x) * 7e-3, 0.75, 5);
+      const weight = clamp6((d.x - a.x) * 7e-3, 0.75, 5);
       line(c, a, d, b.beat === 0 ? "#96e1f450" : "#6ab3cb38", weight * (b.beat === 0 ? 1.25 : 0.6));
     }
     c.restore();
@@ -13819,7 +14766,7 @@
     const { project: P, time, horizon, gap, speed } = view;
     const age = Math.max(0, time - n.time), end = Math.min(n.sustain, time + horizon - n.time);
     if (!(end > age + 1e-3) || n.chordRepeat) return;
-    const steps = clamp5(Math.ceil((end - age) * (tech.tremolo ? 96 : tech.vibrato ? 72 : 28)), 5, 320);
+    const steps = clamp6(Math.ceil((end - age) * (tech.tremolo ? 96 : tech.vibrato ? 72 : 28)), 5, 320);
     const l = [], r = [], open = n.fret === 0;
     const bend = n.bend > 0, guide = bend ? [] : null, curve = bend ? [] : null;
     const points = bend ? n.bends : null;
@@ -13845,10 +14792,10 @@
         }
       }
     }
-    const width = clamp5((r[0].x - l[0].x) * (open ? 4e-3 : 0.12), 0.72, 3.2);
+    const width = clamp6((r[0].x - l[0].x) * (open ? 4e-3 : 0.12), 0.72, 3.2);
     c.save();
     c.globalAlpha = item.alpha;
-    const endFade = clamp5((n.time + end - time) / horizon, 0, 1);
+    const endFade = clamp6((n.time + end - time) / horizon, 0, 1);
     if (bend) {
       const fade2 = endFade > 0.98;
       const shade = gradient(c, l[0].x, l[0].y, l.at(-1).x, l.at(-1).y, color + "46", color + "36", color + (fade2 ? "00" : "30"));
@@ -13874,10 +14821,10 @@
     if (bend) {
       const a = guide[peak], b = curve[peak], diff = b.y - a.y;
       if (Math.abs(diff) > 7 && !open) {
-        const dir = Math.sign(diff), s = clamp5(Math.abs(diff) * 0.21, 2.5, 6);
+        const dir = Math.sign(diff), s = clamp6(Math.abs(diff) * 0.21, 2.5, 6);
         const x = b.x + (r[peak].x - l[peak].x) * 0.5 + s * 1.55;
         const arrow = [{ x, y: a.y }, { x, y: b.y }, { x: x - s, y: b.y - dir * s * 1.35 }, { x, y: b.y }, { x: x + s, y: b.y - dir * s * 1.35 }];
-        c.globalAlpha *= clamp5((horizon - (n.time + peakTime - time)) / (0.16 * horizon), 0, 1);
+        c.globalAlpha *= clamp6((horizon - (n.time + peakTime - time)) / (0.16 * horizon), 0, 1);
         path(c, arrow, null, "#091424da", s * 0.48 + 2);
         path(c, arrow, null, color, s * 0.48);
       }
@@ -13888,7 +14835,7 @@
     const { project: P, gap, top } = view;
     const high = repeat ? gap * 1.21 : top + gap * 0.45, low = -gap * 0.31;
     const a = P(f.left, high, z), b = P(f.right, high, z), d = P(f.left, low, z), e = P(f.right, low, z);
-    const color = arpeggio ? "#b597ff" : "#14f5f4", size = clamp5((b.x - a.x) * 9e-3, 1, 5);
+    const color = arpeggio ? "#b597ff" : "#14f5f4", size = clamp6((b.x - a.x) * 9e-3, 1, 5);
     const outline = [a, b, e, d, a];
     c.save();
     const leveled = gradient(c, 0, a.y, 0, d.y, color + "20", arpeggio ? "#20153748" : "#05161d50", color + "15");
@@ -13924,7 +14871,7 @@
       };
     };
   }
-  function noteItem(n, index, view, focus, hits) {
+  function noteItem(n, index, view, focus, resolved) {
     const { project: P, time, speed, horizon, gap } = view;
     const f = focusAt(focus, n.time), center = (f.left + f.right) / 2, span = f.right - f.left;
     const dt = n.time - time, z = -Math.max(0, dt) * speed;
@@ -13932,9 +14879,10 @@
     const y = (5 - n.string) * gap + tailPoint(n, 0, gap).y;
     const p = P(x, y, z), right = P(x + 0.5, y, z), step = 2 * (right.x - p.x);
     const w = n.fret ? Math.max(5, step * 0.61) : step * (span - 0.13);
-    const h = n.fret ? clamp5(w * 0.47, 3, Math.max(4, (p.y - P(x, y + gap, z).y) * 0.81)) : clamp5(step * 0.046, 1.45, 8);
+    const h = n.fret ? clamp6(w * 0.47, 3, Math.max(4, (p.y - P(x, y + gap, z).y) * 0.81)) : clamp6(step * 0.046, 1.45, 8);
     const angle = Math.atan2(right.y - p.y, right.x - p.x);
-    const alpha = clamp5((horizon - dt) / (0.16 * horizon), 0, 1);
+    const alpha = clamp6((horizon - dt) / (0.16 * horizon), 0, 1);
+    const done = resolved.has(n.originalIndex ?? index);
     return {
       n,
       index,
@@ -13952,9 +14900,9 @@
       span,
       f,
       tech,
+      done,
       color: STRING_COLORS[n.string],
-      hit: hits.has(index),
-      head: dt >= -0.04 && !n.chordRepeat && !tech.linked
+      head: !done && dt >= -0.04 && !n.chordRepeat && !tech.linked
     };
   }
   function drawHand(c, view, shape, focus) {
@@ -13963,17 +14911,17 @@
     const f = focusAt(focus, shape.time), z = -(start - time) * speed;
     const color = shape.arpeggio ? "#9686fc" : "#29e7ee";
     c.save();
-    c.globalAlpha = clamp5((end - start) * 7, 0.12, 1);
+    c.globalAlpha = clamp6((end - start) * 7, 0.12, 1);
     const farZ = -(end - time) * speed;
     if (!shape.arpeggio && end > start) {
       const a = P(f.left, trackY, z), b = P(f.right, trackY, z);
       const d = P(f.left, trackY, farZ), e = P(f.right, trackY, farZ);
       path(c, [a, b, e, d], gradient(c, a.x, a.y, d.x, d.y, "#38dfff55", "#1daaff45", "#44e5ff50"));
-      line(c, d, e, "#73eaff96", clamp5((e.x - d.x) * 6e-3, 1, 2.5));
+      line(c, d, e, "#73eaff96", clamp6((e.x - d.x) * 6e-3, 1, 2.5));
     }
     for (const x of [f.left, f.right]) {
       const a = P(x, trackY, z), b = P(x, trackY, farZ);
-      const w = clamp5((P(x + 1, trackY, z).x - a.x) * 0.064, 1, 9);
+      const w = clamp6((P(x + 1, trackY, z).x - a.x) * 0.064, 1, 9);
       line(c, a, b, color + "38", w * 2.25);
       line(c, a, b, color + "ae", w * 0.74);
     }
@@ -14002,7 +14950,7 @@
       for (const foot of targets) {
         const b = P(foot, trackY, z);
         const a = n.fret ? p : P(foot, (5 - n.string) * view.gap, z);
-        const k = clamp5(step * 0.022, 0.65, 3);
+        const k = clamp6(step * 0.022, 0.65, 3);
         if (!n.chord) {
           line(c, a, b, gradient(c, a.x, a.y, b.x, b.y, color + "12", color + "59", color + "af"), k);
           line(c, a, b, color + "22", k * 3);
@@ -14023,7 +14971,7 @@
       const q = fretCuePosition(view, item), size = q.size;
       const neckY = P(x, top, 0).y;
       const roadY = P(x, trackY, item.z).y;
-      const t = clamp5((neckY + spacing * 0.38 - roadY) / Math.max(spacing * 1.45, size * 1.4), 0, 1);
+      const t = clamp6((neckY + spacing * 0.38 - roadY) / Math.max(spacing * 1.45, size * 1.4), 0, 1);
       if (t === 0) continue;
       c.globalAlpha = alpha * t * t * (3 - 2 * t);
       label2(c, String(n.fret), q.x, q.y, size, "#ffbe49");
@@ -14050,7 +14998,7 @@
       if (n.chord && !chordTimes.has(n.time)) {
         chordTimes.add(n.time);
         if (n.chord !== lastName && n.chord !== "Chord") {
-          const size = clamp5(step * 0.46, Math.min(14, width * 0.032), Math.min(38, width * 0.043));
+          const size = clamp6(step * 0.46, Math.min(14, width * 0.032), Math.min(38, width * 0.043));
           const text = n.chord;
           c.font = "900 " + Math.round(size) + "px Arial, sans-serif";
           const w = c.measureText(text).width;
@@ -14079,11 +15027,14 @@
     const stage = createStage();
     const views = /* @__PURE__ */ new WeakMap();
     function prepare(a, data) {
-      if (!views.has(a)) views.set(a, data || prepareView(a));
+      if (!views.has(a)) views.set(a, data || (a.originalChart ? practiceView(a, prepare(a.originalChart)) : prepareView(a)));
       return views.get(a);
     }
     let song, focus, plan, cues, maxSustain, mode = "song", dirty = true, lastTime, lastHits, lastRevision = 0, lastSignal;
-    function render(next, time, hits = /* @__PURE__ */ new Set(), signal = null) {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const empty = /* @__PURE__ */ new Set();
+    let activeEffects = false;
+    function render(next, time, feedback = null, signal = null) {
       const width = canvas.clientWidth, height = canvas.clientHeight;
       if (!(width > 0 && height > 0)) return;
       const ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt(53e5 / (width * height)));
@@ -14099,7 +15050,9 @@
         dirty = true;
       }
       const revision = signal?.revision ?? 0;
-      if (!dirty && lastTime === time && lastHits === hits.size && lastSignal === signal && lastRevision === revision) return;
+      const hits = feedback?.resolved ?? empty, serial = feedback?.serial ?? 0;
+      if (!dirty && !activeEffects && !feedback?.effects.length && lastTime === time && lastHits === serial && lastSignal === signal && lastRevision === revision) return;
+      activeEffects = !!feedback?.effects.length;
       dirty = true;
       camera.aspect = width / height;
       const framing = cameraAt(plan, time);
@@ -14114,15 +15067,16 @@
       stage(c, width, height, signal);
       const front = road(c, view, song, focus);
       const items = [], active = /* @__PURE__ */ new Set(), targets = /* @__PURE__ */ new Map();
+      const late = feedback?.late ?? 0.16;
       const notes = song.notes;
-      for (let i = Math.max(0, indexAt(notes, time - maxSustain - 0.2)); i < notes.length; i++) {
+      for (let i = Math.max(0, indexAt(notes, time - maxSustain - late)); i < notes.length; i++) {
         const n = notes[i], dt = n.time - time;
         if (dt >= horizon) break;
-        if (dt < -0.17 && dt + (n.sustain || 0) <= 0) continue;
+        if (dt < -Math.max(0.04, late) && dt + (n.sustain || 0) <= 0) continue;
         const item = noteItem(n, i, view, focus, hits);
         items.push(item);
-        if (n.chordRepeat || item.tech.linked) continue;
-        if (dt >= -0.16 && dt < 0.29) {
+        if (item.done || n.chordRepeat || item.tech.linked) continue;
+        if (dt >= -late && dt < 0.29) {
           const key = n.string + "-" + n.fret;
           if (!targets.has(key) || Math.abs(targets.get(key).dt) > Math.abs(dt)) targets.set(key, item);
           if (dt <= 0.065) active.add(n.string);
@@ -14134,18 +15088,19 @@
         drawHand(c, view, shape, focus);
       }
       fretNumbers(c, view, items, cues);
-      neck(c, view, front, STRING_COLORS, active);
+      neck(c, view, front, STRING_COLORS, active, song.capo);
+      drawCapo(c, view, song.capo);
       for (let end = items.length; end > 0; ) {
         let start = end - 1;
         while (start > 0 && items[start - 1].n.time === items[end - 1].n.time) start--;
         const group = items.slice(start, end), first = group[0];
-        if (first.n.chord && first.dt >= 0) {
+        if (first.n.chord && first.dt >= 0 && group.some((item) => !item.done)) {
           c.save();
           c.globalAlpha = first.alpha;
           chordPanel(c, view, first.f, first.z, first.n.chordRepeat, first.tech);
           c.restore();
         }
-        for (const item of group) drawTail(c, view, item);
+        for (const item of group) if (!item.done || feedback?.held.has(item.n.originalIndex ?? item.index)) drawTail(c, view, item);
         stems(c, view, group);
         for (const item of group) if (item.head) face(c, item);
         end = start;
@@ -14155,15 +15110,16 @@
         const { n, x, y, dt, hit, color, span } = item;
         const p = project(x, y, 0), right = project(x + 0.5, y, 0);
         const step = (right.x - p.x) * 2;
-        const alpha = clamp5(1 - Math.abs(dt) / (dt < 0 ? 0.16 : 0.29), 0, 1);
+        const alpha = clamp6(1 - Math.abs(dt) / (dt < 0 ? late : 0.29), 0, 1);
         const size = n.fret ? step * 0.61 : step * (span - 0.13);
-        const hh = n.fret ? clamp5(size * 0.47, 3, (p.y - project(x, y + gap, 0).y) * 0.81) : clamp5(step * 0.046, 1.45, 8);
+        const hh = n.fret ? clamp6(size * 0.47, 3, (p.y - project(x, y + gap, 0).y) * 0.81) : clamp6(step * 0.046, 1.45, 8);
         if (Math.abs(dt) < 0.065 || hit) glow(c, p.x, p.y, size * 0.86, hh * 1.6, hit ? "#fffadc9f" : color + "57");
         face(c, { ...item, p, w: size, h: hh, alpha }, true);
       }
+      playFeedback(c, view, focus, STRING_COLORS, feedback, reduced.matches);
       lastSignal = signal;
       lastRevision = revision;
-      lastHits = hits.size;
+      lastHits = serial;
       lastTime = time;
       dirty = false;
     }
@@ -14196,8 +15152,6 @@
   var position = 0;
   var arrangements = [];
   var arrangement;
-  var hitSet = /* @__PURE__ */ new Set();
-  var lastMidi = null;
   var busy = false;
   var connectionBusy = false;
   var connected = false;
@@ -14228,14 +15182,112 @@
     button2.querySelector("time").textContent = region ? Math.ceil(region.length) + "s" : "";
     button2.title = region?.embedded ? "Embedded song preview" : "Short excerpt from the current track";
   });
+  var charts = /* @__PURE__ */ new WeakMap();
+  var densityMemory = /* @__PURE__ */ new Map();
+  var archiveId = "warmup";
+  var chart;
+  var score;
+  var scoreLabel = "";
+  var rate = 1;
+  var desiredRate = 1;
+  var speedUI;
+  var speedVersion = 0;
+  var stretch = stretchPlayer((node2) => {
+    if (!playing || player !== node2) return;
+    pause();
+    rate = desiredRate = 1;
+    speedUI.show(100, "Practice speed stopped. Playing at normal speed.");
+    startPlayback();
+  });
+  function chartFor(song) {
+    if (!charts.has(song)) {
+      const key = archiveId + "-" + partId(song, arrangements);
+      const result = practiceChart(song, densityMemory.get(key));
+      result.key = key;
+      charts.set(song, result);
+    }
+    return charts.get(song);
+  }
+  function chartEdited(active) {
+    if (active !== chart) return;
+    if (active.view === active.song) densityMemory.delete(active.key);
+    else densityMemory.set(active.key, active.phrases.map((p) => p.kept));
+    $("noteCount").textContent = active.visible.length.toLocaleString() + " attacks";
+    score.reindex(clock2(), activeLoop($, arrangement.duration)?.b);
+  }
+  function updateScore() {
+    if (!score) return;
+    const { hits, late, misses, mastery, available } = score.stats();
+    const stamp3 = [hits, late, misses, mastery, available, connected].join("/");
+    if (stamp3 === scoreLabel) return;
+    scoreLabel = stamp3;
+    $("hitTotal").textContent = hits;
+    $("missTotal").textContent = misses;
+    $("practiceTally").hidden = !connected;
+    const tally = hits + (hits === 1 ? " hit" : " hits") + " (" + late + " late), " + misses + (misses === 1 ? " miss" : " misses") + " this pass";
+    $("practiceTally").setAttribute("aria-label", tally);
+    $("practiceTally").title = tally + ". Late notes count as hits.";
+    $("mastery").textContent = mastery + "%";
+    $("masteryBadge").setAttribute("aria-label", "Mastery " + mastery + "% for this arrangement");
+    $("masteryBadge").title = (available ? "Best per phrase in this arrangement." : "Browser storage unavailable. This session only.") + " Full notes at 100% speed earn full credit." + (connected ? "" : " Connect an input to score.");
+  }
+  function restartScore(t, options) {
+    score?.reset(t, activeLoop($, arrangement.duration)?.b, options);
+    updateScore();
+  }
+  function setBacking(buffer) {
+    if (audioBuffer !== buffer) {
+      speedVersion++;
+      stretch.release();
+      audioBuffer = buffer;
+    }
+  }
+  async function prepareSpeed() {
+    const version2 = ++speedVersion, buffer = audioBuffer;
+    if (!buffer || desiredRate === 1) return true;
+    try {
+      if (!stretch.available(buffer)) {
+        speedUI.show(Math.round(desiredRate * 100), "Preparing pitch-preserving playback\u2026");
+        await stretch.prepare(ctx, buffer);
+      }
+      if (version2 !== speedVersion || buffer !== audioBuffer) return false;
+      speedUI.show(Math.round(desiredRate * 100));
+    } catch {
+      if (version2 !== speedVersion || buffer !== audioBuffer) return false;
+      desiredRate = 1;
+      speedUI.show(100, "Could not load practice speed. Try Chrome or Edge and reload.");
+      deck.notice("Practice speed unavailable. Using 100%.");
+    }
+    return true;
+  }
+  async function changeSpeed(value) {
+    desiredRate = value / 100;
+    if (!await prepareSpeed()) return;
+    if (playing && rate !== desiredRate) {
+      const now = ctx.currentTime;
+      position = loopTime(atRate(position, started, now, rate), sourceLoop);
+      started = now;
+      rate = desiredRate;
+      if (stretch.owns(player) && rate !== 1) stretch.schedule(now, position, rate, sourceLoop);
+      else {
+        stopSource();
+        playing = false;
+        startPlayback();
+      }
+    } else if (!playing) rate = desiredRate;
+  }
   var countdown = countIn($("highwayView"), startPlayback);
   var hasPlayed = false;
   var sourceLoop = null;
   function clock2() {
-    return playing ? loopTime(position + (ctx.currentTime - started), sourceLoop) : position;
+    return playing ? loopTime(atRate(position, started, ctx.currentTime, rate), sourceLoop) : position;
   }
   function setSourceLoop(source2, range) {
     sourceLoop = range;
+    if (stretch.owns(source2)) {
+      stretch.schedule(started, position, rate, range);
+      return;
+    }
     if (range) {
       source2.loopStart = range.a;
       source2.loopEnd = range.b;
@@ -14244,6 +15296,7 @@
   }
   function loopChanged() {
     const range = activeLoop($, arrangement.duration), now = clock2();
+    score?.reindex(now, range?.b);
     if (range && (now < range.a || now >= range.b)) {
       seek(range.a);
       return;
@@ -14254,13 +15307,9 @@
     setSourceLoop(player, range);
   }
   for (const id2 of ["loop", "loopA", "loopB"]) $(id2).onchange = loopChanged;
-  function pause() {
-    countdown.cancel();
-    if (!playing) return;
-    position = clock2();
-    playing = false;
+  function stopSource() {
     if (player) {
-      player.onended = null;
+      if (!stretch.owns(player)) player.onended = null;
       try {
         player.stop();
       } catch {
@@ -14268,7 +15317,22 @@
       player.disconnect();
       player = null;
     }
+  }
+  function pause() {
+    countdown.cancel();
+    if (!playing) return;
+    position = clock2();
+    playing = false;
+    score?.flush();
+    stopSource();
     deck.playing(false);
+  }
+  function finished() {
+    if (connected) score?.advance(arrangement.duration, rate, ctx.currentTime * 1e3, true);
+    pause();
+    position = 0;
+    hasPlayed = false;
+    deck.show();
   }
   function startPlayback() {
     if (playing || !audioBuffer) return;
@@ -14278,20 +15342,23 @@
     if (range) {
       if (position < range.a || position >= range.b) position = range.a;
     } else if (position >= arrangement.duration - 2e-3) position = 0;
-    const next = ctx.createBufferSource();
-    next.buffer = audioBuffer;
-    next.connect(backingGain);
-    setSourceLoop(next, range);
-    next.onended = () => {
-      if (player !== next || !playing) return;
-      pause();
-      position = 0;
-      hasPlayed = false;
-      deck.show();
-    };
-    next.start(0, Math.min(position, audioBuffer.duration - 1e-3));
-    player = next;
+    if (!hasPlayed && position === 0 && score?.last > 0) restartScore(0);
+    rate = desiredRate !== 1 && stretch.available(audioBuffer) ? desiredRate : 1;
     started = ctx.currentTime;
+    sourceLoop = range;
+    if (rate !== 1) {
+      player = stretch.start(backingGain, started, position, rate, range);
+    } else {
+      const next = ctx.createBufferSource();
+      next.buffer = audioBuffer;
+      next.connect(backingGain);
+      setSourceLoop(next, range);
+      next.onended = () => {
+        if (player === next && playing) finished();
+      };
+      next.start(started, Math.min(position, audioBuffer.duration - 1e-3));
+      player = next;
+    }
     playing = true;
     hasPlayed = true;
     deck.playing(true);
@@ -14304,8 +15371,7 @@
     const was = playing;
     pause();
     preview(t);
-    hitSet.clear();
-    updateHits();
+    restartScore(position);
     if (was && position < arrangement.duration) startPlayback();
   }
   function demoAudio() {
@@ -14336,13 +15402,19 @@
       $("loopB").value = next.duration;
       $("loop").checked = false;
     }
+    score?.flush();
     arrangement = next;
-    hitSet.clear();
-    updateHits();
+    chart = chartFor(next);
+    score = chart.score ??= assess(chart, chart.key);
+    restartScore(clock2());
+    const capo = Number(next.capo);
+    $("capoBadge").hidden = !(capo > 0);
+    $("capoBadge").textContent = capo > 0 ? "Capo " + capo : "";
+    $("capoBadge").title = capo > 0 ? "Place a capo behind fret " + capo : "";
     $("arrangement").value = String(i);
     $("songTitle").textContent = next.title;
     $("songArtist").textContent = next.artist;
-    $("noteCount").textContent = next.notes.length.toLocaleString() + " notes";
+    $("noteCount").textContent = chart.visible.length.toLocaleString() + " attacks";
     const tuning = next.tuning || [];
     $("tuningLabel").textContent = tuning.every((n) => n === 0) ? "STANDARD TUNING" : tuning.map((n) => (n > 0 ? "+" : "") + n).join(" / ");
     if (next.capo > 0) $("tuningLabel").textContent += " \xB7 CAPO " + next.capo;
@@ -14351,14 +15423,17 @@
   }
   async function togglePlayback() {
     if (busy || strip.scrubbing() || deck.loading()) return;
+    strip.closeControls();
+    speedUI.close();
     if (playing || countdown.active()) {
       deck.show();
       return;
     }
     try {
       await context();
-      if (!audioBuffer && arrangement === demo) audioBuffer = demoAudio();
+      if (!audioBuffer && arrangement === demo) setBacking(demoAudio());
       if (!audioBuffer || playing || countdown.active() || busy || deck.loading() || strip.scrubbing()) return;
+      if (!await prepareSpeed() || playing || countdown.active() || busy || deck.loading() || strip.scrubbing()) return;
       if (hasPlayed || position > 0) {
         audition.stop();
         deck.hide();
@@ -14376,35 +15451,36 @@
   $("arrangement").onchange = (e) => {
     if (!busy && !deck.loading()) chooseArrangement(+e.target.value);
   };
-  function workerTask(url, data, timeout = 6e4, awaitReady = false) {
+  function workerTask(url, data, { timeout = 6e4, awaitReady = false, onTape } = {}) {
     return new Promise((resolve, reject) => {
       const w = new Worker(assetURL(url));
-      const timer = setTimeout(() => {
-        w.terminate();
-        reject(Error("Song processing took too long. Try a smaller song file."));
-      }, timeout);
       const finish = (fn, v) => {
         clearTimeout(timer);
         w.terminate();
         fn(v);
       };
+      const timer = setTimeout(() => finish(reject, Error("Song processing took too long. Try a smaller song file.")), timeout);
       w.onerror = (e) => finish(reject, Error(e.message || "Song worker failed."));
       w.onmessage = (e) => {
         if (e.data.ready) {
           w.postMessage(data, [data]);
           return;
         }
+        if (e.data.tape) {
+          onTape?.(e.data.tape);
+          return;
+        }
         if (e.data.error) finish(reject, Error(e.data.error));
         else finish(resolve, e.data);
       };
-      if (!awaitReady) w.postMessage(data, [data.bytes]);
+      if (!awaitReady) w.postMessage(data);
     });
   }
   async function decodeAudio(wem) {
-    const { wav } = await workerTask("decode-worker.js", wem.buffer, 9e4, true);
+    const { wav } = await workerTask("decode-worker.js", wem.buffer, { timeout: 9e4, awaitReady: true });
     return ctx.decodeAudioData(wav);
   }
-  async function loadFile(entry, showTape) {
+  async function loadFile(entry, flight) {
     const { file, key } = entry;
     if (file.size > 160 * 1024 * 1024) {
       status("Choose an individual song PSARC under 160 MB.", true);
@@ -14415,27 +15491,36 @@
     busy = true;
     $("load").disabled = $("play").disabled = $("arrangement").disabled = true;
     status("Reading " + file.name + " locally\u2026");
+    let open = true, restorePreview;
     try {
-      await context();
-      const { song, views, archive } = await workerTask("song-worker.js", { bytes: await file.arrayBuffer(), key });
+      const [{ song, views, archive }] = await Promise.all([
+        workerTask("song-worker.js", { file, key, cover: entry.cover }, { onTape: flight.update }),
+        context()
+      ]);
       if (entry.needsCover) {
         entry.cover = song.cover;
         entry.needsCover = false;
-        showTape?.();
       }
       status("Arrangements loaded. Decoding backing audio in your browser\u2026");
-      let decoded, clip;
-      const configuration = openToneFile(entry, archive);
-      try {
-        [decoded, clip] = await Promise.all([decodeAudio(song.wem), song.previewWem ? decodeAudio(song.previewWem).catch(() => null) : null]);
-      } catch {
-        throw Error("Could not play this backing track. Choose a different song PSARC.");
-      }
-      const toneFile = await configuration;
       const indices = song.arrangements.map((a, i) => i).filter((i) => !key || songKey(song.arrangements[i]) === key);
       if (!indices.length) throw Error("Song unavailable. Rescan the folder.");
+      const preview2 = song.previewWem ? decodeAudio(song.previewWem).catch(() => null) : Promise.resolve(null);
+      Promise.all([preview2, flight.finished]).then(([clip2]) => {
+        if (!open || !clip2) return;
+        restorePreview = audition.early(clip2);
+        $("preview").disabled = false;
+        $("loadedTape").textContent = song.arrangements[indices[0]].title;
+      });
+      const [decoded, clip, toneFile] = await Promise.all([
+        decodeAudio(song.wem).catch(() => {
+          throw Error("Could not play this backing track. Choose a different song PSARC.");
+        }),
+        preview2,
+        openToneFile(entry, archive)
+      ]);
+      archiveId = archive;
       arrangements = indices.map((i) => song.arrangements[i]);
-      audioBuffer = decoded;
+      setBacking(decoded);
       alignDurations(arrangements, audioBuffer.duration);
       retainSongData(file, song);
       amps.attach(arrangements, toneFile);
@@ -14456,12 +15541,14 @@
         duration: arrangement.duration,
         tuning: arrangementTuning(arrangement)
       });
-      audition.set(clip, audioBuffer, arrangement);
+      if (!restorePreview) audition.set(clip, audioBuffer, arrangement);
       status("Ready \xB7 " + arrangements.length + " arrangements \xB7 " + (song.warnings.join(" ") || "Song files stay on this device."));
-      return true;
+      return { previewed: !!restorePreview };
     } catch (err) {
+      restorePreview?.();
       status(err.message, true);
     } finally {
+      open = false;
       busy = false;
       $("load").disabled = $("play").disabled = $("arrangement").disabled = false;
     }
@@ -14490,7 +15577,6 @@
       meter.port.close();
     }
     stream = source = splitter = meter = pre = master = null;
-    lastMidi = null;
     $("disconnect").disabled = true;
     $("inputBadge").textContent = "OFFLINE";
     $("inputBadge").classList.remove("accent");
@@ -14561,6 +15647,7 @@
       master.connect(ctx.destination);
       meter.port.onmessage = (e) => meterReading(e.data);
       connected = true;
+      restartScore(clock2());
       applyEffects();
       ctx.resume().catch(() => {
       });
@@ -14600,6 +15687,7 @@
   $("channel").onchange = () => {
     if (splitter && pre) {
       speakerInput.reset();
+      restartScore(clock2());
       splitter.disconnect();
       splitter.connect(pre, +$("channel").value, 0);
     }
@@ -14617,45 +15705,29 @@
     $("backingVolume").setAttribute("aria-valuetext", Math.round(value * 100) + "%");
     if (backingGain) backingGain.gain.setTargetAtTime(value, ctx.currentTime, 0.02);
   }
-  function updateHits() {
-    $("hitCount").textContent = "Single-note hits: " + hitSet.size;
-  }
-  function meterReading({ rms, peak, hz, confidence }) {
+  function meterReading(frame) {
+    const { rms, peak, hz, confidence } = frame;
+    if (playing && connected) {
+      const at = frame.time || ctx.currentTime;
+      if (at >= started) {
+        const time = atRate(position, started, at, rate);
+        if (!sourceLoop || time < sourceLoop.b) score.hear(frame, time + rate * +$("offset").value / 1e3, rate, at * 1e3);
+      }
+    }
     const db = 20 * Math.log10(Math.max(rms, 1e-5));
     $("levelText").textContent = peak > 0.98 ? "CLIPPING" : Math.round(db) + " dB";
     $("meterFill").style.width = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + "%";
     if (hz > 0 && confidence > 0.8) {
       const midi = 69 + 12 * Math.log2(hz / 440), nearest = Math.round(midi), cents = (midi - nearest) * 100, last = ["C", "C\u266F", "D", "D\u266F", "E", "F", "F\u266F", "G", "G\u266F", "A", "A\u266F", "B"][(nearest % 12 + 12) % 12];
-      lastMidi = nearest;
       $("note").textContent = last + String(Math.floor(nearest / 12) - 1);
       $("frequency").textContent = hz.toFixed(1) + " Hz";
       $("cents").textContent = Math.abs(cents) < 5 ? "In tune" : (cents > 0 ? "+" : "") + Math.round(cents) + " cents";
       $("needle").style.left = 50 + Math.max(-48, Math.min(48, cents)) + "%";
-      if (playing) {
-        const now = clock2() + +$("offset").value / 1e3;
-        for (let i = lowerBound(arrangement.notes, now - 0.22); i < arrangement.notes.length && arrangement.notes[i].time < now + 0.1; i++) {
-          const n = arrangement.notes[i];
-          if (n.chord || n.bend > 0 || n.slide >= 0 || n.slideUnpitchTo >= 0 || n.tech?.fretMute || n.tech?.palmMute || n.tech?.ignore || n.tech?.linked || n.tech?.harmonic || n.tech?.pinch || n.tech?.hammer || n.tech?.pull || n.tech?.tap || n.tech?.tremolo || n.tech?.vibrato) continue;
-          const target = standard[n.string] + (arrangement.tuning[n.string] || 0) + n.fret;
-          if (target === nearest) hitSet.add(i);
-        }
-        updateHits();
-      }
     } else {
-      lastMidi = null;
       $("note").textContent = "\u2014";
       $("frequency").textContent = "\u2014 Hz";
       $("cents").textContent = rms > 3e-3 ? "Play a clear single note" : "Play one string at a time";
     }
-  }
-  function lowerBound(notes, t) {
-    let l = 0, r = notes.length;
-    while (l < r) {
-      const m = l + r >> 1;
-      if (notes[m].time < t) l = m + 1;
-      else r = m;
-    }
-    return l;
   }
   var strip = mountPhraseStrip($, {
     pause,
@@ -14664,6 +15736,11 @@
     clock: clock2,
     loopChanged,
     start: startPlayback,
+    chart: chartFor,
+    edited: chartEdited,
+    speedControls: (row) => {
+      speedUI = mountSpeed(row, changeSpeed);
+    },
     selectTone: (i) => {
       if (!playing && !deck.loading()) {
         deck.show();
@@ -14687,19 +15764,16 @@
     let time = position;
     if (playing) {
       const now = ctx.currentTime;
-      time = position + (now - started);
+      time = atRate(position, started, now, rate);
       if (sourceLoop && time >= sourceLoop.b) {
         time = loopTime(time, sourceLoop);
+        if (connected) score.advance(sourceLoop.b, rate, now * 1e3, true);
         position = time;
         started = now;
-        hitSet.clear();
-        updateHits();
+        restartScore(sourceLoop.a, { wrap: true });
       } else if (time >= arrangement.duration) {
-        pause();
-        position = 0;
-        hasPlayed = false;
+        finished();
         time = 0;
-        deck.show();
       }
     }
     syncSpacing(arrangement, authoredDensity(arrangement.dynamicVisualDensity));
@@ -14715,7 +15789,11 @@
         if (counter.textContent !== text) counter.textContent = text;
       }
     }
-    highway?.render(arrangement, time + +$("offset").value / 1e3, hitSet, speakerInput.sample(frameTime));
+    const boardTime = time + rate * +$("offset").value / 1e3;
+    const audioNow = (ctx?.currentTime || 0) * 1e3;
+    if (playing && connected) score.advance(boardTime, rate, audioNow);
+    updateScore();
+    highway?.render(chart.view, boardTime, score.sample(audioNow, rate), speakerInput.sample(frameTime));
     const section = arrangement.sections[indexAt(arrangement.sections, time)];
     const title2 = (section?.name || "INTRO").replaceAll("_", " ").toUpperCase();
     if ($("sectionLabel").textContent !== title2) $("sectionLabel").textContent = title2;
@@ -14742,6 +15820,7 @@
     if (document.hidden && countdown.active()) deck.show();
   });
   window.addEventListener("pagehide", () => {
+    score?.flush();
     audition.stop();
     cleanupInput();
     pause();
@@ -14775,33 +15854,38 @@
     counting: countdown.active,
     blocked: () => busy || strip.scrubbing(),
     onShow: () => amps?.reveal(),
-    onHide: () => amps?.resetPreview(),
+    onHide: () => {
+      amps?.resetPreview();
+      strip.closeControls();
+      speedUI?.close();
+    },
     hover: () => sounds?.hover(),
     latch: () => sounds?.latch(),
     stopPreview: () => audition.stop(),
     startPreview: () => audition.play(),
     async audition() {
-      if (busy || playing || deck.loading()) return;
+      if (playing || $("preview").disabled) return;
       await context();
-      if (!audioBuffer && arrangement === demo) {
-        audioBuffer = demoAudio();
+      if (!deck.loading() && !audioBuffer && arrangement === demo) {
+        setBacking(demoAudio());
         audition.set(null, audioBuffer, demo);
       }
       audition.toggle();
     },
-    async load(s, showTape) {
+    async load(s, flight) {
+      if (s.file) return loadFile(s, flight);
       await context();
-      if (s.file) return loadFile(s, showTape);
       $("showSongData").disabled = true;
       pause();
+      archiveId = "warmup";
       arrangements = [demo];
-      audioBuffer = demoAudio();
+      setBacking(demoAudio());
       $("arrangement").replaceChildren(new Option(demo.name, "0"));
       chooseArrangement(0, true);
       audition.set(null, audioBuffer, demo);
       $("songBadge").textContent = "DEMO RIFF";
       status("Ready \xB7 Warm-up");
-      return true;
+      return { previewed: false };
     }
   });
   countdown.onCancel(() => deck.show());

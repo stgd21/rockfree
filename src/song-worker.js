@@ -1,14 +1,28 @@
 import {loadSong} from './psarc.js';
 import {songKey,alignDurations,prepareView} from './arrangements.js';
+import {decodeCover} from './cover.js';
+
+// Send the small label and cover independently of the much larger
+// arrangement data. Keep BC1 expansion off the animation thread.
+function tapeLabel(cover,part){
+ const art=decodeCover(cover);
+ const tape={title:part?.title,artist:part?.artist,album:part?.source.attributes.AlbumName,art};
+ self.postMessage({tape},art?[art.pixels.buffer]:[]);
+ return !!art;
+}
 
 self.onmessage=async({data})=>{
  try{
   // Identify the archive by its contents. A moved file can reuse its
   // settings, but an unrelated file with the same name cannot.
-  const digest=crypto.subtle.digest('SHA-256',data.bytes||data);
-  const song=loadSong(new Uint8Array(data.bytes||data),{requireBacking:true,key:data.key});
+  const reading=data.file?.arrayBuffer();
+  const painted=data.cover&&tapeLabel(data.cover);
+  const bytes=reading?await reading:data.bytes||data;
+  const digest=crypto.subtle.digest('SHA-256',bytes);
+  const song=loadSong(new Uint8Array(bytes),{requireBacking:true,key:data.key});
   alignDurations(song.arrangements);
   const key=data.key||songKey(song.arrangements[0]);
+  if(!painted)tapeLabel(song.cover,song.arrangements.find(a=>songKey(a)===key));
   // A compatibility archive can contain hundreds of unrelated songs.
   // Prepare all parts for this backing track, leaving other titles lazy.
   const views=song.arrangements.map(a=>songKey(a)===key?prepareView(a):null);

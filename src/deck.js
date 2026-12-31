@@ -33,7 +33,14 @@ export function mountDeck($,actions){
  const panel=document.querySelector('.player-panel'),stage=$('highwayView');
  const bar=document.createElement('nav'),deck=document.createElement('section'),drawer=document.createElement('dialog');
  bar.className='deckNav';deck.id='deck';deck.setAttribute('aria-label','Tape library, tuner and amplifier');drawer.id='controls';
- bar.innerHTML='<strong>≋ fretlab</strong><button id="browse">▤ &nbsp; Tapes</button><span id="nowSong"></span><button id="options">Settings</button>';
+ bar.innerHTML=`<strong class="wordmark"><svg aria-hidden="true" viewBox="0 0 34 32"><path d="M2 16h5l4-10 5 20 5-17 4 7h7" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Rockfree</strong>
+  <button id="browse">▤ &nbsp; Tapes</button><span id="nowSong"></span>
+  <span id="capoBadge" hidden></span>
+  <div id="practiceScore">
+   <span id="practiceTally" role="group" aria-label="Current pass"><i>✓</i><b id="hitTotal">0</b> <i>×</i><b id="missTotal">0</b></span>
+   <span id="masteryBadge" role="group" tabindex="0"><span>Mastery</span> <b id="mastery">0%</b></span>
+  </div>
+  <button id="options">Settings</button>`;
  panel.prepend(bar);stage.append(deck);panel.append(drawer);
  bar.append($('fullscreenHighway'));
  drawer.innerHTML='<button class="quiet" id="done">Close ×</button><h2>Practice settings</h2><div class="panes"></div>';
@@ -44,7 +51,7 @@ export function mountDeck($,actions){
   <fieldset class="path-choice" aria-describedby="pathHint">
    <legend>Preferred arrangement</legend>
    <div>${arrangementRoles.map(path=>`<label><input type="radio" name="preferredArrangement" autocomplete="off" value="${path}"><span>${path}</span></label>`).join('')}</div>
-   <small id="pathHint">Saved in this browser. Fretlab tries this part first when you load a song.</small>
+   <small id="pathHint">Saved in this browser. Rockfree tries this part first when you load a song.</small>
   </fieldset>`;
  const preferredArrangement=mountArrangementPreference(practice.querySelector('.path-choice'));
  panes.append(practice,document.querySelector('.input-panel'),document.querySelector('.effects-panel'));
@@ -67,7 +74,7 @@ export function mountDeck($,actions){
  <div class="chassis">
  <div class="hardware">
   <div class="machine">
-   <div class="faceplate"><b>FL–01</b><span>STEREO CASSETTE</span><i></i></div>
+   <div class="faceplate"><b>RF–01</b><span>STEREO CASSETTE</span><i></i></div>
    <div class="bay"><div id="mouth"><span id="loadedTape"></span></div></div>
    <button type="button" id="preview" aria-pressed="false"><span>Preview</span><time></time></button>
   </div>
@@ -78,7 +85,7 @@ export function mountDeck($,actions){
   <label for="output">Mic<input id="output" aria-label="Mic volume" type="range" min="0" max="100" value="100"><output id="outputValue" for="output">100%</output></label>
   <label for="backingVolume">Song<input id="backingVolume" aria-label="Song volume" type="range" min="0" max="1" step=".01" value=".6"><output id="backingVolumeValue" for="backingVolume">60%</output></label>
  </div>
- <div id="directNotice" hidden><strong>External rig</strong><span>Direct input · Fretlab effects bypassed</span></div>
+ <div id="directNotice" hidden><strong>External rig</strong><span>Direct input · Rockfree effects bypassed</span></div>
  <div class="amp-panel">
   <div class="amp-heading"><button type="button" id="ampPower" aria-label="Amp power"></button>
    <label class="amp-select" for="amp">Amp</label>
@@ -129,7 +136,7 @@ export function mountDeck($,actions){
  };
  rack.onpointerleave=()=>{hovered=null};
  for(const id of ['followTone','manualTone'])$(id).addEventListener('click',e=>{if(e.detail)e.currentTarget.blur()});
- const demo={tuning:'E standard',title:'First light',artist:'Fretlab • Warm-up',duration:17};
+ const demo={tuning:'E standard',title:'First light',artist:'Rockfree • Warm-up',duration:17};
  const sort=$('sortTapes'),filter=$('tapeTuning');
  const tapeButtons=new Map();
  try{if(localStorage.getItem(storageKey('tape-order'))==='artist')sort.value='artist'}catch{}
@@ -209,9 +216,20 @@ export function mountDeck($,actions){
   browse.textContent='▤  Tapes';
   if(document.activeElement===browse||deck.contains(document.activeElement))document.activeElement.blur();
  }
+ function setLoading(active){
+  loading=active;
+  deck.classList.toggle('loading',active);
+  if(active)deck.setAttribute('aria-busy','true');else deck.removeAttribute('aria-busy');
+  // Keep the volume and stop-preview controls available if the short
+  // clip is playing while the longer backing is still decoding.
+  for(const node of deck.querySelectorAll('.collection,.deckLine,.song-tones'))node.inert=active;
+  for(const node of deck.querySelectorAll('.amp-panel,.fx-panel'))node.inert=active||$('externalRig').checked;
+  $('preview').disabled=active;
+ }
  async function insert(s,b,handle){
   if(loading||actions.blocked())return;
-  loading=true;deck.classList.add('loading');deck.inert=true;deck.setAttribute('aria-busy','true');
+  const origin=b?.getBoundingClientRect();
+  setLoading(true);
   actions.stopPreview();
   $('deckInfo').textContent='Loading '+s.title+'…';
   $('loadedTape').textContent='Loading…';
@@ -219,15 +237,14 @@ export function mountDeck($,actions){
   deck.scrollTop=0;
   const mouth=$('mouth').getBoundingClientRect(),frame=deck.getBoundingClientRect();
   if(mouth.bottom>frame.bottom)deck.scrollTop=mouth.bottom-frame.bottom+12;
+  let flight;
   try{
-   // Cached labels have no album image. Start the animation as soon as
-   // the song worker returns its cover, while audio is still decoding.
-   let motion;
-   const animate=()=>motion??=insertTape(stage,s,b,$('mouth'),actions.latch);
-   if(b&&!s.needsCover)animate();
-   const ok=await actions.load(s,animate);
-   if(!ok){await motion;throw Error($('songStatus').textContent)}
-   await animate();
+   // Start moving in this click handler. Updating this specific tape is
+   // safe even if the cover arrives after it has already reached the deck.
+   flight=insertTape(stage,s,b,$('mouth'),actions.latch,origin);
+   const result=await actions.load(s,flight);
+   if(!result)throw Error($('songStatus').textContent);
+   await flight.finished;
    selected=s;
    if(!b){
     search.value='';filter.value='';
@@ -236,10 +253,11 @@ export function mountDeck($,actions){
    render();
    if(!b)rack.querySelector('.current')?.scrollIntoView({block:'nearest'});
    $('deckInfo').textContent='';
-   actions.startPreview();
+   if(!result.previewed)actions.startPreview();
   }catch(e){$('deckInfo').textContent=e.message}
   finally{
-   loading=false;deck.inert=false;deck.removeAttribute('aria-busy');deck.classList.remove('loading');sync();
+   flight?.cancel();
+   setLoading(false);sync();
    if(document.activeElement===search)search.blur();
   }
  }

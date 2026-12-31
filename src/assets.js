@@ -13,5 +13,6 @@ export function assetURL(file){
 // Pages projects under one account share an origin. Use a stable per-project
 // namespace, preserving the keys of previous installs at the domain root.
 export function storageKey(name,path=root?.pathname||'/'){
+ // Keep the original internal namespace so upgrades retain library handles and local preferences.
  return 'fretlab-'+name+(path==='/'?'':'@'+path);
 }

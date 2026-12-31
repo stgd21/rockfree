@@ -29,7 +29,7 @@ for(const path of ['/','/rockfree/','/a-second-project/']){
  }
  globalThis.document={currentScript:{src:new URL(script,base).href}};
  const {assetURL,storageKey}=await import('./src/assets.js?test='+encodeURIComponent(path));
- for(const name of ['pitch-worklet.js','rig-worklet.js','tape-tick.wav','tape-latch.wav','song-worker.js','library-worker.js','decode-worker.js']){
+ for(const name of ['pitch-worklet.js','rig-worklet.js','stretch.js','practice.css','tape-tick.wav','tape-latch.wav','song-worker.js','library-worker.js','decode-worker.js']){
   const ref=check(assetURL(name));
   assert.equal(ref.searchParams.get('v'),version);
  }
@@ -46,7 +46,7 @@ assert.equal(rootKeys.size,3);
 assert(WebAssembly.validate(readFileSync(siteRoot+'/vendor/vgmstream-cli.wasm')));
 const output=readdirSync(siteRoot,{recursive:true});
 assert(!output.some(path=>/\.(psarc|mp3|wem|sng|flac|env|zip|pem|key|tar\.gz)$/i.test(path)));
-assert(!output.some(path=>/\.fretlab\.json$/i.test(path)),'keep private song overrides outside the published site');
+assert(!output.some(path=>/\.(?:fretlab|rockfree)\.json$/i.test(path)),'keep private song overrides outside the published site');
 assert(!output.some(path=>/\.wav$/i.test(path)&&!/^tape-(tick|latch)\.wav$/.test(path)));
 for(const file of output.filter(f=>/\.(css|html|js)$/i.test(f))){
  assert.doesNotMatch(read(file),/localhost:4173|127\.0\.0\.1:4173|\.chatgpt\.site|fonts\.googleapis|fonts\.gstatic/i);

@@ -13,13 +13,13 @@ export function noteData(n){
 // Absolute SNG bend timestamps retain pre-bends, held bends and releases.
 export function bendAt(n,age){
  const points=n.bends||[],t=n.time+age;
- if(!points.length)return (n.bend||0)*Math.min(1,age/Math.max(.001,n.sustain*.65));
+ if(!points.length)return (n.bend||0)*Math.min(1,age/Math.max(.001,(n.sustain??0)*.65));
  let prev={time:n.time,step:0};
  for(const p of points){if(p.time>t){const u=Math.max(0,Math.min(1,(t-prev.time)/Math.max(.00001,p.time-prev.time)));return prev.step+(p.step-prev.step)*u;}prev=p;}
  return prev.step;
 }
 export function tailPoint(n,age,gap=1){
- const u=Math.max(0,Math.min(1,age/Math.max(.001,n.sustain))),smooth=u*u*(3-2*u),tech=n.tech||techniques(n);
+ const u=Math.max(0,Math.min(1,age/Math.max(.001,n.sustain??0))),smooth=u*u*(3-2*u),tech=n.tech||techniques(n);
  const end=n.slide>=0?n.slide:n.slideUnpitchTo;
  let x=end>=0?(end-n.fret)*smooth:0;
  let y=bendAt(n,age)*gap*1.04*(n.string<2?-1:1);
