@@ -27,7 +27,7 @@ export function library($,display,{openFile,store=libraryStore(),manage}={}){
   const offline=[...sources.values()].filter(s=>!s.ready);
   const count=countSongs(rows);
   const source=sources.size===1?[...sources.values()][0]:null;
-  let text=message||(count?(source?source.name+' · ':'')+titleFor(count):
+  let text=message||(count?(source?.name?source.name+' · ':'')+titleFor(count):
    sources.size?'No songs with backing audio found. Choose a different PSARC folder.':'Choose your PSARC folder to fill the rack.');
   if(!message&&offline.length)text=(count?titleFor(count)+' · ':'')+'Reconnect '+offline[0].name+(offline.length>1?' + '+(offline.length-1)+' more':'');
   const skipped=[...sources.values()].reduce((sum,s)=>sum+(s.skipped||0),0);

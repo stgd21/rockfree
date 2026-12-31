@@ -6,7 +6,7 @@ async function collect(dir,files,skipped,prefix=''){
   try{
    const path=prefix+entry.name;
    if(entry.kind==='directory')await collect(entry,files,skipped,path+'/');
-   else if(isSong(entry.name))files.push({file:await entry.getFile(),path});
+   else if(isSong(entry.name))files.push({file:await entry.getFile(),path,directory:dir,fileHandle:entry});
   }catch{skipped()}
  }
 }
@@ -22,8 +22,9 @@ export async function indexSongs(source,selection,progress,force=false){
  let skipped=0;
  if(!selection){
   if(source.kind==='directory')await collect(source.handle,files,()=>skipped++);
-  else files.push({file:await source.handle.getFile(),path:source.name});
+  else files.push({file:await source.handle.getFile(),fileHandle:source.handle,path:source.name});
  }
+ const configs=new Map(files.filter(({file})=>/\.psarc\.fretlab\.json$/i.test(file.name)).map(({file,path})=>[path,file]));
  const queue=files.filter(({file})=>isSong(file.name)&&file.size<=160*1024*1024);
  queue.sort((a,b)=>Number(/_m\.psarc$/i.test(a.file.name))-Number(/_m\.psarc$/i.test(b.file.name)));
  const cache=new Map(),songs=[];
@@ -35,11 +36,14 @@ export async function indexSongs(source,selection,progress,force=false){
  let worker;
  try{
   let i=0;
-  for(const {file,path} of queue){
+  for(const {file,path,directory,fileHandle} of queue){
    progress(++i,queue.length);
    const fileStamp=stamp(file,path);
+   // These capabilities belong to this scan only. Never serialize a whole
+   // file or duplicate parent directory handles in the tape index.
+   const location={file,directory,fileHandle,configFile:configs.get(path+'.fretlab.json')};
    if(cache.has(fileStamp)){
-    for(const row of cache.get(fileStamp))songs.push({...row,file,needsCover:!row.cover});
+    for(const row of cache.get(fileStamp))songs.push({...row,...location,needsCover:!row.cover});
     continue;
    }
    worker??=new Worker(assetURL('library-worker.js'));
@@ -50,7 +54,7 @@ export async function indexSongs(source,selection,progress,force=false){
     try{worker.postMessage(file)}catch(e){clearTimeout(timeout);reject(e)}
    });
    if(rows?.unreadable){skipped++;continue}
-   for(const row of rows)songs.push({...row,file,fileStamp});
+   for(const row of rows)songs.push({...row,...location,fileStamp});
   }
  }finally{worker?.terminate()}
  return {rows:songs,skipped};

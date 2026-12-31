@@ -1,9 +1,25 @@
-// The loop is edited independently of the playhead. Preview only the
-// outline during a drag, so playback never chases a moving boundary.
+export const validLoop=(a,b,duration)=>a>=0&&b<=duration&&b>a+.25;
+export function activeLoop($,duration){
+ if(!$('loop').checked)return null;
+ const a=+$('loopA').value,b=+$('loopB').value;
+ return validLoop(a,b,duration)?{a,b}:null;
+}
+
+// Mirror the audio source's half-open loop interval, including frames
+// skipped while the app is in the background.
+export function loopTime(t,range){
+ if(!range)return t;
+ const {a,b}=range;
+ if(t<a)return a;
+ return t<b?t:a+(t-b)%(b-a);
+}
+
 export const loopStamp=t=>{
  const cs=Math.round(t*100);
  return Math.floor(cs/6000)+':'+(cs%6000/100).toFixed(2).padStart(5,'0');
 };
+// The loop is edited independently of the playhead. Preview only the
+// outline during a drag, so playback never chases a moving boundary.
 export function bindLoopEdges($,rail,actions,scrub,paint,tooltip,hide){
  let drag=null;
  const read=()=>[+$('loopA').value,+$('loopB').value];
@@ -25,6 +41,7 @@ export function bindLoopEdges($,rail,actions,scrub,paint,tooltip,hide){
   $('loopA').value=a;$('loopB').value=b;
   const t=actions.clock();
   if(t<a||t>=b)actions.seek(a);
+  else actions.loopChanged?.();
   paint();
  }
  function move(e){
@@ -90,7 +107,6 @@ export function bindLoopEdges($,rail,actions,scrub,paint,tooltip,hide){
    if(!enabled)return;
    const [lo,hi]=limits(i,pair);
    el.style.left=100*pair[i]/actions.duration()+'%';
-   el.style.setProperty('--inside',15*(pair[1]-pair[0])/actions.duration()+'%');
    el.setAttribute('aria-valuemin',String(lo));
    el.setAttribute('aria-valuemax',String(hi));
    el.setAttribute('aria-valuenow',String(pair[i]));

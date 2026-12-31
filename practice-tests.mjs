@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {bindLoopEdges,loopStamp} from './src/loop-edges.js';
+import {activeLoop,bindLoopEdges,loopStamp,loopTime} from './src/loop-edges.js';
 import {mountPhraseStrip} from './src/phrase-strip.js';
 import {countIn} from './src/count-in.js';
 import {tailPoint} from './src/techniques.js';
@@ -17,6 +17,14 @@ function node(){
 }
 globalThis.document={createElement:node};
 const fields={loopA:{value:4},loopB:{value:12},loop:{checked:true}};
+const interval=activeLoop(id=>fields[id],17);
+assert.equal(activeLoop(id=>fields[id],10),null,'ignore out-of-song settings');
+assert.equal(loopTime(2,interval),4);
+assert.equal(loopTime(5.25,interval),5.25);
+assert.equal(loopTime(12,interval),4,'wrap exactly on the end boundary');
+assert.equal(loopTime(36.5,interval),4.5,'keep the remainder across missed frames');
+assert.equal(loopTime(36.5,null),36.5);
+assert(Math.abs(loopTime(5+100*.251+.005,{a:5,b:5.251})-5.005)<1e-10);
 const rail=node();
 let time=6,seeks=0,tip='',scrubbing=false;
 const edges=bindLoopEdges(id=>fields[id],rail,{
@@ -35,12 +43,16 @@ assert.deepEqual(edges.range(),[4,18]);assert.equal(seeks,0);
 left.onpointerdown(at(36));left.onpointerup(at(86));
 assert.equal(time,9);assert.equal(seeks,1);assert.equal(tip,'');
 left.onpointerdown(at(90));left.onpointermove(at(380));
-assert(edges.range()[1]-edges.range()[0]>.25);
+assert.deepEqual(edges.range(),[18-.251,18]);
+assert.equal(right.style.left,'18%','the end stays pinned while dragging the start against it');
 listeners.keydown(key('Escape'));assert.deepEqual(edges.range(),[9,18]);
 right.onpointerdown(at(180));right.onpointermove(at(1));listeners.blur();
 assert.deepEqual(edges.range(),[9,18]);
 right.onpointerdown(at(180));right.onpointerup(at(2));
-assert(edges.range()[1]>9.25&&edges.range()[1]<9.26);
+assert.deepEqual(edges.range(),[9,9+.251]);
+assert.equal(left.style.left,'9%','the start stays pinned after dragging the end against it');
+left.onkeydown(key('End'));right.onkeydown(key('Home'));
+assert.deepEqual(edges.range(),[9,9+.251],'repeated input at minimum width never moves the other handle');
 left.onkeydown(key('Home'));right.onkeydown(key('End'));
 assert.deepEqual(edges.range(),[0,100]);
 left.onkeydown(key('ArrowRight'));right.onkeydown({...key('ArrowLeft'),shiftKey:true});

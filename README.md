@@ -4,22 +4,31 @@ Practice guitar or bass in your browser with a 3D note highway, local PSARC tape
 
 ## Play
 
-Open the [GitHub Pages player](https://stgd21.github.io/rockfree/) after the first deployment. Desktop Chrome or Edge is recommended. Visitors need no installation or account. Try **First light** without a song file.
+Open the [GitHub Pages player](https://stgd21.github.io/rockfree/). Desktop Chrome or Edge is recommended. Visitors need no installation or account. Try **First light** without a song file.
 
 1. Turn your headphone volume down before connecting. Plug in a Real Tone Cable or an audio interface and grant microphone access for live monitoring. Check the input and channel under **Settings**. The player can also run without a guitar.
 2. Choose a folder of your own PSARCs or use **Open file**. The rack groups songs by tuning. Only playable songs with backing audio appear. Individual files can be up to 160 MB.
 3. Pick a tape and press **Space** to play or pause. Drag the purple strip to seek, double-click to loop a phrase and drag the blue handles to adjust it.
 4. Under **Settings → Highway**, choose Lead, Rhythm or Bass. The deck can override the arrangement for one song.
+5. Adjust **Mic** and **Song** below **Arrangement** to balance your guitar and the backing track. These levels carry across songs and reloads. If your signal already goes through an external rig, turn on **Settings → Use external rig**. The tuner and mic volume keep working while all Fretlab tone processing is bypassed.
 
 Use wired headphones to reduce latency. The app uses the browser's audio system. See [the practice guide](README.txt) for detailed controls.
+
+## Song tones
+
+Pause with **Space** and select a diamond on the purple strip or a row in **Song tones**. Play your guitar to hear the selected tone without moving the playhead. Choose **Edit tone**, change the chain, then click **Save tone override**. This changes just that occurrence. Check the matching sections option to update every use of the original tone in this arrangement. **Restore original** removes your changes. **Manual** keeps one rig throughout the song.
+
+With **Choose folder**, Fretlab asks for write access when you save an edit. It writes a separate file such as `example.psarc.fretlab.json` beside `example.psarc` and automatically reads it when you load that tape. The PSARC stays unchanged. With **Open file**, you may need to choose the containing folder on the first save.
+
+If folder writing is unavailable, Fretlab can remember edits in this browser. Use the download button in **Song tones** to keep a copy. To move edits to a different browser or PC, keep the JSON beside the matching PSARC and open the folder. Anyone using that folder can load those edits.
 
 ## Your library
 
 Each browser profile on each device has its own library and settings. People sharing the same computer should use separate browser profiles. No account sync is required. Fretlab does not upload music, microphone audio, library names or settings. All runtime assets, including the fonts and audio decoder, are served from this site.
 
-- The app stores tape titles, relative file names, sizes and timestamps, and read-only file and folder handles in IndexedDB when supported. The originals stay on disk. If permission expires, click **Reconnect**. In browsers without reusable handles the list can be remembered, but you must choose the files or folders again to play them. Unchanged files reuse the saved index. **Rescan** forces a fresh read.
+- The app stores tape titles, relative file names, sizes and timestamps, tone overrides and supported file and folder links in IndexedDB. Scanning needs only read access. If permission expires, click **Reconnect**. In browsers without reusable handles the list can be remembered, but you must choose the files or folders again to play them. Unchanged files reuse the saved index. **Rescan** forces a fresh read.
 - Under **Settings → Library & settings**, forget individual locations without changing the originals. To revoke site access itself, use browser site settings. The site remembers saved tones, preferred part, sort order, tape sounds and local audio settings. Clearing site data, using a private window or blocking storage can prevent persistence.
-- To move between sites or PCs, choose **Export settings** on the old site and **Import settings** on the new one, then reload. The JSON includes saved tones, arrangement, sort and tape sounds. Matching tone names are preserved on the destination. Select your local music and audio devices again.
+- To move between sites or PCs, choose **Export settings** on the old site and **Import settings** on the new one, then reload. The JSON includes saved manual tones, arrangement, sort and tape sounds. Matching tone names are preserved on the destination. Song overrides travel separately with your PSARCs. Select your local music and audio devices again.
 - Use a trusted host. Project names separate Fretlab's storage keys to prevent accidental mixing. Projects on the same domain still share a browser origin. A dedicated domain provides a separate origin.
 
 ## Publish on GitHub Pages

@@ -51,7 +51,9 @@ export function combineTapes(sources){
  for(const source of sources){
   for(const row of source.rows){
    const id=tapeKey(row),previous=songs.get(id);
-   if(!previous||(!previous.file&&row.file))songs.set(id,row);
+   if(!previous||(!previous.file&&row.file)||
+     (row.file&&previous.file&&row.file.name===previous.file.name&&row.file.size===previous.file.size&&
+      !previous.directory&&!previous.configFile&&(row.directory||row.configFile)))songs.set(id,row);
   }
  }
  return [...songs.values()];

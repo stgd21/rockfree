@@ -6,7 +6,7 @@ export function mountLocalData(panel,$){
  details.innerHTML='<summary>Library &amp; settings</summary>'+
   '<p>Your tapes and settings stay in this browser profile. Reconnect if your browser asks for access again.</p>'+
   '<div id="localSources"></div><p id="localStatus" role="status"></p>'+
-  '<h3>Move settings</h3><p>Transfer saved tones, preferred arrangement, sort order and tape sounds. Import keeps existing tones with the same name. Choose your music again on the new site.</p>'+
+  '<h3>Move settings</h3><p>Transfer manual tones, preferred arrangement, sort order and tape sounds. Import keeps existing tones with the same name. Keep each song’s .fretlab.json file with its PSARC and choose the folder on the new site.</p>'+
   '<div class="data-actions"><button type="button" id="exportSettings">Export settings</button><button type="button" id="importSettings">Import settings</button></div>'+
   '<input id="settingsFile" type="file" accept=".json,application/json" hidden><p id="transferStatus" role="status"></p>';
  panel.append(details);

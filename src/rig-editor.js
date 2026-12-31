@@ -77,10 +77,10 @@ const palette={
  'Amp':'#f6c38a','Cabinet':'#e9b67d'
 };
 const detail=d=>d.mic?(d.mic==='57'?'Dynamic 57':d.mic)+' · '+(d.position==='OffAxis'?'Off-axis':d.position):'Direct speaker';
-const manualMessage='Manual tone · turn on Follow song tones to restore the song preset.';
+const manualMessage='Manual tone · Save tone keeps a copy in this browser.';
 export function mountRigEditor($,getRig,commit){
  const dialog=$('rigDialog'),inspector=$('rigInspector'),board=$('rigBoard');
- let selected='Amp';
+ let selected='Amp',songEdit=false;
  const selectedDevice=()=>getRig().gear[selected];
  const selectedModel=()=>gearFor(selectedDevice()?.key);
  const updateLevel=()=>{$('rigVolumeValue').value=(+$('rigVolume').value).toFixed(1)+' dB'};
@@ -88,9 +88,6 @@ export function mountRigEditor($,getRig,commit){
  function summary(){
   const rig=getRig();
   const busy=Object.values(rig.gear).filter(g=>!g.bypass),active=busy.length;
-  const drive=busy.map(g=>gearFor(g.key)).find(d=>d?.kind==='Drive');
-  const count=Object.keys(rig.gear).length;
-  $('rigSummary').textContent=count?(drive?.name||count+(count===1?' device':' devices'))+' · '+active+' active':'Choose pedals, a cabinet and racks';
   $('rigCount').textContent=active+' active';
   $('rigLevel').textContent=(+$('inputTrim').value>0?'+':'')+$('inputTrim').value+' dB';
  }
@@ -124,7 +121,7 @@ export function mountRigEditor($,getRig,commit){
  }
  function changed(redraw=true){
   commit(selected);
-  setMessage(manualMessage);
+  setMessage(songEdit?'Previewing your changes. Close to discard them.':manualMessage);
   if(redraw){paintBoard();paintInspector()}
  }
  function assign(key){
@@ -203,30 +200,28 @@ export function mountRigEditor($,getRig,commit){
  }
  function refresh(){
   summary();
-  $('rigFollow').checked=$('followTone').checked;
   if(!dialog.open)return;
   const rig=getRig();
   $('rigTitle').textContent=rig.name.replaceAll('_',' ');
   $('rigVolume').value=rig.volume;updateLevel();
-  setMessage($('followTone').checked?'Editing a device switches to manual mode.':manualMessage);
+  setMessage(songEdit?'Play your guitar to hear edits. Close to discard them.':manualMessage);
   paintBoard();paintInspector();
  }
- function open(slot){
+ function open(slot,section=false){
+  songEdit=section;
+  dialog.classList.toggle('editing-song',section);
+  $('manualSave').hidden=section;
+  $('songSave').hidden=!section;
+  $('toneExtras').open=false;
   dialog.showModal();
-  $('rigName').value=$('toneName').value;
+  dialog.scrollTop=0;
+  dialog.querySelector('.rig-body').scrollTop=0;
   if(typeof slot==='string')selected=slot;
   else if(!selectedDevice())selected=getRig().gear.Amp?'Amp':'PrePedal1';
   refresh();
  }
- $('rigVolume').oninput=()=>{getRig().volume=+$('rigVolume').value;updateLevel();commit('Volume');setMessage(manualMessage)};
- $('rigFollow').onchange=()=>{
-  $('followTone').checked=$('rigFollow').checked;
-  $('followTone').onchange();
-  setMessage($('rigFollow').checked?'Following song tones.':manualMessage);
- };
- $('editRig').onclick=$('showRig').onclick=open;
+ $('rigVolume').oninput=()=>{getRig().volume=+$('rigVolume').value;updateLevel();commit('Volume');setMessage(songEdit?'Previewing your level. Save to keep it.':manualMessage)};
  $('rigClose').onclick=()=>dialog.close();
- $('rigName').oninput=()=>$('toneName').value=$('rigName').value;
  $('rigName').onkeydown=e=>{if(e.key==='Enter')$('rigSave').click()};
  return {refresh,summary,setMessage,open};
 }

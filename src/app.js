@@ -5,7 +5,10 @@ import {mountDeck} from './deck.js';
 import {indexAt} from './phrase-map.js';
 import {countIn} from './count-in.js';
 import {mountPhraseStrip} from './phrase-strip.js';
+import {activeLoop,loopTime} from './loop-edges.js';
 import {mountAmps} from './amps.js';
+import {openToneFile} from './tone-overrides.js';
+import {monitorRoute} from './monitor-route.js';
 import {mountSongData} from './song-data.js';
 import {authoredDensity} from './note-spacing.js';
 import {mountSpacing} from './spacing-control.js';
@@ -16,14 +19,13 @@ import {createSpeakerInput} from './speaker-input.js';
 const speakerInput=createSpeakerInput();
 
 const $=id=>document.getElementById(id);
-rememberAudio($);
-const amps=mountAmps($,applyEffects);
+let amps;
 const retainSongData=mountSongData();
 const syncSpacing=mountSpacing($,value=>highway?.setSpacing(value));
 
 const standard=[40,45,50,55,59,64],colors=['#ed8b79','#e5c478','#a5c67d','#76bba6','#7da8cd','#bb9ed0'];
 
-let ctx,backingGain,stream,source,splitter,meter,pre,toneFilter,echoNode,feedback,wet,limiter,master;
+let ctx,backingGain,stream,source,splitter,meter,pre,monitor,master;
 
 let audioBuffer,player,playing=false,started=0,position=0,arrangements=[],arrangement,hitSet=new Set(),lastMidi=null,busy=false,connectionBusy=false,connected=false;
 
@@ -55,8 +57,28 @@ const audition=createAudition(()=>ctx,()=>backingGain,(active,region)=>{
 });
 
 const countdown=countIn($('highwayView'),startPlayback);
-let hasPlayed=false;
-function clock(){return playing?position+(ctx.currentTime-started):position;}
+let hasPlayed=false,sourceLoop=null;
+function clock(){
+ return playing?loopTime(position+(ctx.currentTime-started),sourceLoop):position;
+}
+function setSourceLoop(source,range){
+ // Web Audio wraps at the audio clock even when drawing stalls. Update
+ // the current source in place if the player is still inside a resized loop.
+ sourceLoop=range;
+ if(range){
+  source.loopStart=range.a;
+  source.loopEnd=range.b;
+ }
+ source.loop=!!range;
+}
+function loopChanged(){
+ const range=activeLoop($,arrangement.duration),now=clock();
+ if(range&&(now<range.a||now>=range.b)){seek(range.a);return}
+ if(!playing)return;
+ position=now;started=ctx.currentTime;
+ setSourceLoop(player,range);
+}
+for(const id of ['loop','loopA','loopB'])$(id).onchange=loopChanged;
 
 function pause(){
  countdown.cancel();
@@ -73,15 +95,15 @@ function pause(){
 function startPlayback(){
  if(playing||!audioBuffer)return;
  audition.stop();deck.hide();
- if(position>=arrangement.duration-.002)position=0;
+ const range=activeLoop($,arrangement.duration);
+ if(range){
+  if(position<range.a||position>=range.b)position=range.a;
+ }else if(position>=arrangement.duration-.002)position=0;
  const next=ctx.createBufferSource();
  next.buffer=audioBuffer;next.connect(backingGain);
+ setSourceLoop(next,range);
  next.onended=()=>{
   if(player!==next||!playing)return;
-  if($('loop').checked&&+$('loopB').value>=arrangement.duration-.05&&+$('loopA').value<arrangement.duration-.25){
-   seek(+$('loopA').value);
-   return;
-  }
   pause();position=0;hasPlayed=false;deck.show();
  };
  next.start(0,Math.min(position,audioBuffer.duration-.001));
@@ -89,7 +111,7 @@ function startPlayback(){
  deck.playing(true);
 }
 
-function preview(t){position=Math.max(0,Math.min(arrangement.duration,t))}
+function preview(t){amps.resetPreview();position=Math.max(0,Math.min(arrangement.duration,t))}
 
 function seek(t){
  const was=playing;
@@ -123,6 +145,7 @@ function chooseArrangement(i,newSong=false){
  $('tuningLabel').textContent=tuning.every(n=>n===0)?'STANDARD TUNING':tuning.map(n=>(n>0?'+':'')+n).join(' / ');
  if(next.capo>0)$('tuningLabel').textContent+=' · CAPO '+next.capo;
  syncSpacing(next,authoredDensity(next.dynamicVisualDensity));
+ amps.follow(arrangement,clock());
 }
 
 async function togglePlayback(){
@@ -139,7 +162,8 @@ async function togglePlayback(){
 }
 $('play').onclick=togglePlayback;
 
-$('restart').onclick=()=>{if(!busy&&!deck.loading()&&!strip.scrubbing())seek(0)};$('arrangement').onchange=e=>{if(!busy&&!deck.loading())chooseArrangement(+e.target.value)};$('backingVolume').oninput=e=>{if(backingGain)backingGain.gain.setTargetAtTime(+e.target.value,ctx.currentTime,.02);};
+$('restart').onclick=()=>{if(!busy&&!deck.loading()&&!strip.scrubbing())seek(activeLoop($,arrangement.duration)?.a??0)};
+$('arrangement').onchange=e=>{if(!busy&&!deck.loading())chooseArrangement(+e.target.value)};
 
 function workerTask(url,data,timeout=60000,awaitReady=false){return new Promise((resolve,reject)=>{const w=new Worker(assetURL(url));const timer=setTimeout(()=>{w.terminate();reject(Error('Song processing took too long. Try a smaller song file.'));},timeout);const finish=(fn,v)=>{clearTimeout(timer);w.terminate();fn(v);};w.onerror=e=>finish(reject,Error(e.message||'Song worker failed.'));w.onmessage=e=>{if(e.data.ready){w.postMessage(data,[data]);return;}if(e.data.error)finish(reject,Error(e.data.error));else finish(resolve,e.data);};if(!awaitReady)w.postMessage(data,[data.bytes]);});}
 
@@ -155,21 +179,24 @@ async function loadFile(entry,showTape){
  status('Reading '+file.name+' locally…');
  try{
   await context();
-  const {song,views}=await workerTask('song-worker.js',{bytes:await file.arrayBuffer(),key});
+  const {song,views,archive}=await workerTask('song-worker.js',{bytes:await file.arrayBuffer(),key});
   if(entry.needsCover){
    entry.cover=song.cover;entry.needsCover=false;
    showTape?.();
   }
   status('Arrangements loaded. Decoding backing audio in your browser…');
   let decoded,clip;
+  const configuration=openToneFile(entry,archive);
   try{
    [decoded,clip]=await Promise.all([decodeAudio(song.wem),song.previewWem?decodeAudio(song.previewWem).catch(()=>null):null]);
   }catch{throw Error('Could not play this backing track. Choose a different song PSARC.')}
+  const toneFile=await configuration;
   const indices=song.arrangements.map((a,i)=>i).filter(i=>!key||songKey(song.arrangements[i])===key);
   if(!indices.length)throw Error('Song unavailable. Rescan the folder.');
   arrangements=indices.map(i=>song.arrangements[i]);audioBuffer=decoded;
   alignDurations(arrangements,audioBuffer.duration);
   retainSongData(file,song);
+  amps.attach(arrangements,toneFile);
   $('arrangement').replaceChildren(...choiceLabels(arrangements).map((name,i)=>new Option(name,i)));
   arrangements.forEach((a,i)=>{preparePart(a,views[indices[i]])});
   const part=defaultArrangement(arrangements,deck.preferredArrangement(),entry);
@@ -190,7 +217,7 @@ async function loadFile(entry,showTape){
 
 async function refreshDevices(){const list=await navigator.mediaDevices.enumerateDevices(),selected=$('device').value;$('device').replaceChildren(new Option('System default',''));list.filter(d=>d.kind==='audioinput').forEach((d,i)=>$('device').add(new Option(d.label||'Input '+(i+1),d.deviceId)));if([...$('device').options].some(o=>o.value===selected))$('device').value=selected;}
 
-function cleanupInput(){speakerInput.disconnect();amps.disconnect();connected=false;stream?.getTracks().forEach(t=>t.stop());[source,splitter,meter,pre,toneFilter,echoNode,feedback,wet,limiter,master].forEach(n=>{try{n?.disconnect();}catch{}});if(meter){meter.port.onmessage=null;meter.port.postMessage({dispose:true});meter.port.close()}stream=source=splitter=meter=pre=toneFilter=echoNode=feedback=wet=limiter=master=null;lastMidi=null;$('disconnect').disabled=true;$('inputBadge').textContent='OFFLINE';$('inputBadge').classList.remove('accent');$('connect').textContent='Connect guitar ↗';$('note').textContent='—';$('frequency').textContent='— Hz';$('cents').textContent='Play one string at a time';$('meterFill').style.width='0%';$('levelText').textContent='— dB';}
+function cleanupInput(){speakerInput.disconnect();monitor?.disconnect();monitor=null;connected=false;stream?.getTracks().forEach(t=>t.stop());[source,splitter,meter,pre,master].forEach(n=>{try{n?.disconnect();}catch{}});if(meter){meter.port.onmessage=null;meter.port.postMessage({dispose:true});meter.port.close()}stream=source=splitter=meter=pre=master=null;lastMidi=null;$('disconnect').disabled=true;$('inputBadge').textContent='OFFLINE';$('inputBadge').classList.remove('accent');$('connect').textContent='Connect guitar ↗';$('note').textContent='—';$('frequency').textContent='— Hz';$('cents').textContent='Play one string at a time';$('meterFill').style.width='0%';$('levelText').textContent='— dB';}
 
 let workletLoaded=false;
 
@@ -200,9 +227,11 @@ async function connect(auto=false){if(connectionBusy)return;connectionBusy=true;
 
   if(auto&&!device){const devices=await navigator.mediaDevices.enumerateDevices();const preferred=devices.find(d=>d.kind==='audioinput'&&/rocksmith|real.?tone/i.test(d.label))||devices.find(d=>d.kind==='audioinput'&&/evo/i.test(d.label));if(preferred&&preferred.deviceId!==stream.getAudioTracks()[0].getSettings().deviceId){const next=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:preferred.deviceId},channelCount:{ideal:2},echoCancellation:false,noiseSuppression:false,autoGainControl:false,latency:{ideal:0}},video:false});stream.getTracks().forEach(t=>t.stop());stream=next;device=preferred.deviceId;}}const track=stream.getAudioTracks()[0],settings=track.getSettings();try{localStorage.setItem(storageKey('input'),settings.deviceId||device);}catch{}if(!workletLoaded){await Promise.all(['pitch-worklet.js','rig-worklet.js'].map(file=>ctx.audioWorklet.addModule(assetURL(file))));workletLoaded=true;}
 
-  source=ctx.createMediaStreamSource(stream);splitter=ctx.createChannelSplitter(2);pre=ctx.createGain();meter=new AudioWorkletNode(ctx,'guitar-meter',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:'explicit'});toneFilter=ctx.createBiquadFilter();toneFilter.type='lowpass';toneFilter.Q.value=-3;echoNode=ctx.createDelay(1);feedback=ctx.createGain();feedback.gain.value=.28;wet=ctx.createGain();wet.gain.value=0;limiter=ctx.createWaveShaper();const limitCurve=new Float32Array(4097);for(let i=0;i<limitCurve.length;i++){const x=i*2/(limitCurve.length-1)-1;limitCurve[i]=Math.abs(x)<.8?x:Math.sign(x)*(.8+.18*Math.tanh((Math.abs(x)-.8)/.18));}limiter.curve=limitCurve;limiter.oversample='none';master=ctx.createGain();master.gain.value=0;
+  source=ctx.createMediaStreamSource(stream);splitter=ctx.createChannelSplitter(2);pre=ctx.createGain();meter=new AudioWorkletNode(ctx,'guitar-meter',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:'explicit'});
+  master=ctx.createGain();master.gain.value=0;
 
-  source.connect(splitter);if(settings.channelCount===1)$('channel').value='0';splitter.connect(pre,+$('channel').value,0);pre.connect(meter);speakerInput.connect(ctx,pre);amps.connect(ctx,meter,toneFilter);toneFilter.connect(limiter);toneFilter.connect(echoNode);echoNode.connect(feedback);feedback.connect(echoNode);echoNode.connect(wet);wet.connect(limiter);limiter.connect(master);master.connect(ctx.destination);meter.port.onmessage=e=>meterReading(e.data);connected=true;applyEffects();ctx.resume().catch(()=>{});ctx.onstatechange=()=>{if(connected&&ctx.state==='running')$('inputStatus').textContent=(stream?.getAudioTracks()[0]?.label||'Guitar')+' · Monitoring '+($('monitor').checked?'on':'off')+'.';};
+  source.connect(splitter);if(settings.channelCount===1)$('channel').value='0';splitter.connect(pre,+$('channel').value,0);pre.connect(meter);speakerInput.connect(ctx,pre);monitor=monitorRoute(ctx,meter,master,amps);
+  master.connect(ctx.destination);meter.port.onmessage=e=>meterReading(e.data);connected=true;applyEffects();ctx.resume().catch(()=>{});ctx.onstatechange=()=>{if(connected&&ctx.state==='running')$('inputStatus').textContent=(stream?.getAudioTracks()[0]?.label||'Guitar')+' · Monitoring '+($('monitor').checked?'on':'off')+'.';};
 
   track.onended=()=>{cleanupInput();$('inputStatus').textContent='The input disconnected. Reconnect the cable and try again.';};await refreshDevices();if(settings.deviceId)$('device').value=settings.deviceId;$('disconnect').disabled=false;$('inputBadge').textContent='CONNECTED';$('inputBadge').classList.add('accent');$('connect').textContent='Reconnect guitar ↗';$('inputStatus').textContent=(track.label||'Audio input')+' · '+(settings.channelCount||'?')+' channel(s). '+(ctx.state==='running'?'Play a string to check the meter.':'Click anywhere or press a key to enable audio.');$('latency').textContent='Output estimate: '+Math.round(((ctx.baseLatency||0)+(ctx.outputLatency||0))*1000)+' ms · '+Math.round(ctx.sampleRate/1000)+' kHz. '+(settings.latency?'Input reports '+Math.round(settings.latency*1000)+' ms. ':'Input latency not reported. ')+'Browser shared audio; no exclusive/ASIO mode.';
 
@@ -215,21 +244,15 @@ function applyEffects(){
   const unit=id==='inputTrim'?' dB':['delay','offset'].includes(id)?' ms':'%';
   $(id+'Value').textContent=$(id).value+unit;
  }
- if(!master)return;
- amps.apply();
- const now=ctx.currentTime;
- // At neutral brightness the cabinet and rack set the high end.
- // A dimmer setting is still available for manual presets.
- const brightness=+$('tone').value;
- toneFilter.frequency.setTargetAtTime(Math.min(ctx.sampleRate*.47,brightness<=55?1000*15**(brightness/55):15000+(brightness-55)*160),now,.02);
- echoNode.delayTime.setTargetAtTime(+$('delay').value/1000,now,.04);
- wet.gain.setTargetAtTime(+$('echo').value/100,now,.02);
- master.gain.setTargetAtTime($('monitor').checked?+$('output').value/100:0,now,.02);
+ monitor?.apply($);
 }
 
-['drive','tone','echo','delay','output','offset','monitor'].forEach(id=>$(id).oninput=applyEffects);
-
-$('preset').onchange=()=>{if(!$('preset').value)return;const values={clean:[0,55,0,280],crunch:[30,38,8,210],lead:[60,45,25,360]}[$('preset').value];['drive','tone','echo','delay'].forEach((id,i)=>$(id).value=values[i]);applyEffects();};
+function setBackingVolume(){
+ const value=+$('backingVolume').value;
+ $('backingVolumeValue').textContent=Math.round(value*100)+'%';
+ $('backingVolume').setAttribute('aria-valuetext',Math.round(value*100)+'%');
+ if(backingGain)backingGain.gain.setTargetAtTime(value,ctx.currentTime,.02);
+}
 
 function updateHits(){$('hitCount').textContent='Single-note hits: '+hitSet.size;}
 
@@ -241,7 +264,9 @@ function meterReading({rms,peak,hz,confidence}){const db=20*Math.log10(Math.max(
 
 function lowerBound(notes,t){let l=0,r=notes.length;while(l<r){const m=(l+r)>>1;if(notes[m].time<t)l=m+1;else r=m;}return l;}
 
-const strip=mountPhraseStrip($,{pause,preview,seek,clock,start:startPlayback,
+const strip=mountPhraseStrip($,{pause,preview,seek,clock,loopChanged,start:startPlayback,
+ selectTone:i=>{if(!playing&&!deck.loading()){deck.show();amps.choose(i)}},
+ selectedTone:()=>amps.selected(),
  duration:()=>arrangement.duration,playing:()=>playing,ready:()=>!busy&&!countdown.active()&&!deck.loading()&&arrangement.duration>0});
 let highway;
 
@@ -250,10 +275,17 @@ try{highway=createHighway($('tab'));}catch(e){status('3D graphics could not star
 function draw(frameTime=performance.now()){
  requestAnimationFrame(draw);
  countdown.tick();
- let time=clock();
-
- if(playing){const a=+$('loopA').value,b=+$('loopB').value;if($('loop').checked&&Number.isFinite(a)&&Number.isFinite(b)&&a>=0&&b>a+.25&&b<=arrangement.duration+.1&&time>=b){seek(a);time=a;}else if(time>=arrangement.duration){pause();position=0;hasPlayed=false;time=0;deck.show();}}
-
+ let time=position;
+ if(playing){
+  const now=ctx.currentTime;
+  time=position+(now-started);
+  if(sourceLoop&&time>=sourceLoop.b){
+   time=loopTime(time,sourceLoop);
+   position=time;started=now;hitSet.clear();updateHits();
+  }else if(time>=arrangement.duration){
+   pause();position=0;hasPlayed=false;time=0;deck.show();
+  }
+ }
 
  syncSpacing(arrangement,authoredDensity(arrangement.dynamicVisualDensity));
  const events=amps.follow(arrangement,time);strip.draw(arrangement,time,events);
@@ -295,13 +327,10 @@ document.addEventListener('visibilitychange',()=>{
 window.addEventListener('pagehide',()=>{audition.stop();cleanupInput();pause();ctx?.close()});
 
 $('arrangement').options[0].value='0';
-chooseArrangement(0,true);applyEffects();
 
 function unlockAudio(){if(ctx?.state==='suspended')ctx.resume().catch(()=>{});}
 
 window.addEventListener('pointerdown',unlockAudio);window.addEventListener('keydown',unlockAudio);
-
-connect(true);
 
 
 const fullscreenButton=$('fullscreenHighway'),fullscreenPanel=document.querySelector('.player-panel');
@@ -315,6 +344,7 @@ document.addEventListener('fullscreenchange',()=>{
 mountNotationGuide();
 const deck=mountDeck($,{
  pause,counting:countdown.active,blocked:()=>busy||strip.scrubbing(),
+ onShow:()=>amps?.reveal(),onHide:()=>amps?.resetPreview(),
  hover:()=>sounds?.hover(),latch:()=>sounds?.latch(),
  stopPreview:()=>audition.stop(),startPreview:()=>audition.play(),
  async audition(){
@@ -335,5 +365,11 @@ const deck=mountDeck($,{
  }
 });
 countdown.onCancel(()=>deck.show());
-amps.mountFace();
+rememberAudio($);
+amps=mountAmps($,applyEffects,()=>audition.stop());
+$('backingVolume').oninput=setBackingVolume;
+for(const id of ['output','offset','monitor'])$(id).oninput=applyEffects;
+setBackingVolume();
+chooseArrangement(0,true);applyEffects();
+connect(true);
 draw();

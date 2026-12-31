@@ -19,8 +19,10 @@
 .sr-only{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden;white-space:nowrap}
 .phrase-rail{position:relative;grid-area:1/2;align-self:center;min-width:0}
 .loop-edge{position:absolute;z-index:3;top:-4px;bottom:-4px;width:20px;touch-action:none;pointer-events:auto;cursor:ew-resize;outline:none}
-.loop-start{transform:translateX(-100%);margin-left:min(3px,var(--inside))}
-.loop-end{margin-left:max(-3px,calc(-1 * var(--inside)))}
+/* The two-pixel needle is centered on the clock. Keep its entire width
+   inside the opening, even for a loop narrower than one pixel. */
+.loop-start{transform:translateX(calc(-100% - 1px))}
+.loop-end{transform:translateX(1px)}
 .loop-edge::before,.loop-edge::after{content:'';position:absolute;top:50%;transform:translateY(-50%);pointer-events:none}
 .loop-edge::before{height:100%;width:10px;background:linear-gradient(90deg,#41b7df,#99f6ff);box-shadow:0 0 8px #19ceff9e,0 0 0 1px #062239}
 .loop-start::before{right:0;border-radius:5px 0 0 5px}
@@ -29,7 +31,7 @@
 .loop-start::after{right:3px}
 .loop-end::after{left:3px}
 .loop-edge:is(:hover,:focus-visible,.adjusting)::before{background:#e0ffff;box-shadow:0 0 10px #25e4ff,0 0 0 1px #0c6080}
-.loop-edge.adjusting{z-index:4}
+.loop-edge.adjusting{z-index:5}
 @media(pointer:coarse){.loop-edge{width:26px}}
 @container (max-width:760px){.phrase-rail{margin-right:max(0px,calc(23px - 3cqw))}}
 .resume-count:not([hidden]){position:absolute;z-index:5;top:45%;left:21%;transform:translate(-50%,-50%);display:grid;place-items:center;padding:4px;
@@ -49,7 +51,7 @@
 .section-divider{position:absolute;background:#110818;width:clamp(2px,.28cqw,5px);top:0;bottom:-1px;transform:translateX(-65%);box-shadow:1px 0 #ffffff24}
 .phrase-needle{position:absolute;top:-6%;bottom:-9%;width:2px;transform:translateX(-50%);background:#ffefd1;box-shadow:0 0 7px 1px #ffa136;pointer-events:none}
 .phrase-needle::before{content:'';position:absolute;left:-4px;top:-2px;border:5px solid transparent;border-top:6px solid #fff0c7}
-.tone-mark{position:absolute;bottom:-2px;width:clamp(6px,.55cqw,10px);aspect-ratio:1;transform:translateX(-50%) rotate(45deg);background:#ffb74d;box-shadow:0 0 0 1px #613510,0 0 5px #ff983f}
+.tone-mark{position:absolute}
 .phrase-loop{position:absolute;inset:-3px auto -4px;pointer-events:none;border-block:2px solid #86eff9;box-shadow:0 0 6px #35d7fa,inset 0 0 12px #6ce9ff88}
 .phrase-tip{font-variant-numeric:tabular-nums;position:absolute;top:calc(100% + 7px);z-index:5;max-width:100%;width:max-content;padding:6px 10px;background:#130f21f5;border:1px solid #d7affe75;box-shadow:0 4px 14px #0009;font-size:clamp(12px,1cqw,17px);border-radius:4px;pointer-events:none;overflow-wrap:anywhere}
 .phrase-info{grid-area:2/2;display:flex;align-items:center;gap:1.2cqw;margin-top:clamp(9px,1.25cqw,23px);text-shadow:0 2px 3px #000,0 0 9px #000}

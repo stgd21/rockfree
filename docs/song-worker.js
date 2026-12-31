@@ -2660,15 +2660,17 @@
   }
 
   // src/song-worker.js
-  self.onmessage = ({ data }) => {
+  self.onmessage = async ({ data }) => {
     try {
+      const digest = crypto.subtle.digest("SHA-256", data.bytes || data);
       const song = loadSong(new Uint8Array(data.bytes || data), { requireBacking: true, key: data.key });
       alignDurations(song.arrangements);
       const key = data.key || songKey(song.arrangements[0]);
       const views = song.arrangements.map((a) => songKey(a) === key ? prepareView(a) : null);
       const transfer = views.filter(Boolean).map((view2) => view2.plan.buffer);
       for (const bytes of [song.wem, song.previewWem, song.cover]) if (bytes) transfer.push(bytes.buffer);
-      self.postMessage({ song, views }, transfer);
+      const archive = Array.from(new Uint8Array(await digest), (b) => b.toString(16).padStart(2, "0")).join("");
+      self.postMessage({ song, views, archive }, transfer);
     } catch (e) {
       self.postMessage({ error: e.message });
     }

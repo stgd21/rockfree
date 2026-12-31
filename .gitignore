@@ -6,6 +6,7 @@ node_modules/
 .env.*
 *.psarc
 *.PSARC
+*.fretlab.json
 *.wem
 *.sng
 *.mp3

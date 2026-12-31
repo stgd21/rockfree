@@ -11,10 +11,10 @@ export function toneEvents(song,models){
   const name=String(tone?.Name||key||'Unknown tone').replace(/^\$\[\d+\]/,'').replaceAll('_',' ');
   return {time,key,tone,id,name,amp:models[id]?.name||amp?.Key||''};
  };
- const base=attr.Tone_Base||attr.Tone_A||attr.Tones[0].Key;
+ const base=attr.Tone_Base||attr.Tone_A||attr.Tones[0].Key||attr.Tones[0].Name;
  const events=[resolve(0,base)];
  for(const e of [...(song.source.sng?.tone||[])].sort((a,b)=>a.time-b.time)){
-  if(!Number.isFinite(e.time)||e.time<0||e.time>song.duration)continue;
+  if(!Number.isFinite(e.time)||e.time<0||e.time>=song.duration)continue;
   const key=attr['Tone_'+'ABCD'[e.id]]||base;
   if(events.at(-1)?.time===e.time)events.pop();
   if(!events.length||lower(events.at(-1).key)!==lower(key))events.push(resolve(e.time,key));

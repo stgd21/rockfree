@@ -40,7 +40,7 @@ export function mountDeck($,actions){
  const panes=drawer.querySelector('.panes');
  const practice=document.createElement('section');
  practice.className='panel';
- practice.innerHTML=`<h2>Highway</h2>
+ practice.innerHTML=`<div class="panel-heading"><span class="eyebrow">01 / PRACTICE</span></div><h2>Highway</h2>
   <fieldset class="path-choice" aria-describedby="pathHint">
    <legend>Preferred arrangement</legend>
    <div>${arrangementRoles.map(path=>`<label><input type="radio" name="preferredArrangement" autocomplete="off" value="${path}"><span>${path}</span></label>`).join('')}</div>
@@ -48,7 +48,7 @@ export function mountDeck($,actions){
   </fieldset>`;
  const preferredArrangement=mountArrangementPreference(practice.querySelector('.path-choice'));
  panes.append(practice,document.querySelector('.input-panel'),document.querySelector('.effects-panel'));
- practice.append(document.querySelector('.highway-toolbar'),document.querySelector('.practice-controls'),document.querySelector('.volume-label'),$('help'),$('about'));
+ practice.append(document.querySelector('.highway-toolbar'),document.querySelector('.practice-controls'),$('help'),$('about'));
  $('expandHighway').hidden=true;
  const effectsSound=document.createElement('label');
  effectsSound.className='monitor check';
@@ -74,6 +74,11 @@ export function mountDeck($,actions){
   <div id="liveTuner"><div class="tunerTitle">TUNER <span id="tunerState"></span></div></div>
  </div>
  <div class="deckLine"></div>
+ <div class="mix-strip" aria-label="Master volumes" role="group">
+  <label for="output">Mic<input id="output" aria-label="Mic volume" type="range" min="0" max="100" value="100"><output id="outputValue" for="output">100%</output></label>
+  <label for="backingVolume">Song<input id="backingVolume" aria-label="Song volume" type="range" min="0" max="1" step=".01" value=".6"><output id="backingVolumeValue" for="backingVolume">60%</output></label>
+ </div>
+ <div id="directNotice" hidden><strong>External rig</strong><span>Direct input · Fretlab effects bypassed</span></div>
  <div class="amp-panel">
   <div class="amp-heading"><button type="button" id="ampPower" aria-label="Amp power"></button>
    <label class="amp-select" for="amp">Amp</label>
@@ -86,11 +91,27 @@ export function mountDeck($,actions){
  </div>
  </div>
  <div id="deckInfo" role="status"></div>
+ </section>
+ <section class="song-tones" id="songTones" aria-label="Song tones">
+  <div class="tone-heading"><h2>Song tones</h2><span id="toneCount"></span></div>
+  <div class="tone-modes" role="group" aria-label="Tone source">
+   <label><input type="radio" id="followTone" name="toneMode" checked autocomplete="off"><span>Follow song</span></label>
+   <label><input type="radio" id="manualTone" name="toneMode" autocomplete="off"><span>Manual</span></label>
+  </div>
+  <div class="tone-list" id="toneList" aria-label="Tone changes"></div>
+  <div id="toneTools">
+   <div class="tone-summary"><span id="toneStatus" role="status"></span>
+    <button type="button" id="exportToneFile" title="Download tone overrides for this PSARC" aria-label="Download tone overrides" hidden>
+     <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v10m-4-4 4 4 4-4M3 12v5h14v-5"/></svg></button>
+   </div>
+   <button id="editSongTone" type="button">Edit tone</button>
+  </div>
  </section>`;
  deck.querySelector('.deckLine').append($('arrangement').closest('.arr-row'),$('deckKeys'));
  deck.querySelector('.amp-select').append($('amp'));
  deck.querySelector('.amp-panel').append($('ampControls'));
- deck.querySelector('.effects-heading').append($('followTone').closest('label'),$('showRig'));
+ deck.querySelector('.effects-heading').append($('showRig'));
+ $('rigParts').remove();
  $('preview').onclick=()=>actions.audition();
  $('liveTuner').append(document.querySelector('.tuner-heading'),$('note'),document.querySelector('.tuner-scale'),$('cents'));
  const search=$('tapeSearch'),rack=$('rack');
@@ -107,7 +128,7 @@ export function mountDeck($,actions){
   hovered=tape;
  };
  rack.onpointerleave=()=>{hovered=null};
- $('followTone').addEventListener('click',e=>{if(e.detail)e.currentTarget.blur()});
+ for(const id of ['followTone','manualTone'])$(id).addEventListener('click',e=>{if(e.detail)e.currentTarget.blur()});
  const demo={tuning:'E standard',title:'First light',artist:'Fretlab • Warm-up',duration:17};
  const sort=$('sortTapes'),filter=$('tapeTuning');
  const tapeButtons=new Map();
@@ -173,6 +194,7 @@ export function mountDeck($,actions){
  function show(){
   if(loading||actions.blocked())return;
   actions.pause();sync();deck.hidden=false;panel.classList.add('browsing');
+  actions.onShow?.();
   browse.setAttribute('aria-expanded','true');
   browse.title='Hide tapes (Esc)';
   browse.textContent='×  Tapes';
@@ -181,6 +203,7 @@ export function mountDeck($,actions){
  function hide(){
   if(deck.hidden)return;
   actions.stopPreview();deck.hidden=true;panel.classList.remove('browsing');
+  actions.onHide?.();
   browse.setAttribute('aria-expanded','false');
   browse.title='Pause and browse tapes';
   browse.textContent='▤  Tapes';
@@ -228,7 +251,6 @@ export function mountDeck($,actions){
  });
  $('options').onclick=()=>{if(actions.counting())show();drawer.showModal()};
  $('done').onclick=()=>drawer.close();
- $('editRig').addEventListener('click',()=>drawer.close(),true);
  for(const b of practice.querySelectorAll('button:not(#spacingReset)'))b.addEventListener('click',()=>drawer.close(),true);
  for(const id of ['helpDialog','aboutDialog'])panel.append($(id));
  search.oninput=()=>{render();rack.scrollTop=0};
@@ -251,7 +273,7 @@ export function mountDeck($,actions){
   async openFile(file,handle){
    if(loading||actions.blocked())return;
    if(deck.hidden)show();
-   const entry={file,title:file.name.replace(/\.psarc$/i,''),artist:''};
+   const entry={file,fileHandle:handle,title:file.name.replace(/\.psarc$/i,''),artist:''};
    await insert(entry,null,handle);
   }
  });

@@ -145,15 +145,19 @@ const save=limited.setItem;
 limited.setItem=(key,value)=>{if(key==='fretlab-tones-v1')throw Error('Full');save(key,value)};
 assert.throws(()=>importPreferences(backup,limited));
 assert.equal(limited.data.size,0);
-const controls=()=>Object.fromEntries(['output','monitor','channel','backingVolume','offset'].map(key=>[key,
- {value:'100',min:0,max:100,checked:true,addEventListener(k,fn){this[k]=fn}}]));
+const controls=()=>Object.fromEntries(['output','monitor','channel','backingVolume','offset','externalRig'].map(key=>[key,
+ {value:key==='backingVolume'?'0.6':'100',min:0,max:key==='backingVolume'?1:100,checked:key==='monitor',addEventListener(k,fn){this[k]=fn}}]));
 let audio=controls();
 rememberAudio(id=>audio[id],{localStorage:mine});
 assert.equal(audio.output.value,'41');
 audio.channel.value='1';audio.channel.change();
 audio.monitor.checked=false;audio.monitor.change();
+audio.backingVolume.value='0.35';audio.backingVolume.change();
+audio.externalRig.checked=true;audio.externalRig.change();
 audio=controls();rememberAudio(id=>audio[id],{localStorage:mine});
 assert.equal(audio.channel.value,'1');assert.equal(audio.monitor.checked,false);
+assert.equal(audio.output.value,'41');assert.equal(audio.backingVolume.value,'0.35');assert(audio.externalRig.checked);
 audio=controls();rememberAudio(id=>audio[id],{localStorage:yours});
 assert.equal(audio.output.value,'100');assert.equal(audio.monitor.checked,true);
+assert.equal(audio.backingVolume.value,'0.6');assert(!audio.externalRig.checked);
 console.log('PASS multiple local libraries, reconnect, fallback, forget, private preferences, safe settings transfer and audio recall.');

@@ -34,6 +34,8 @@ for(const path of ['/','/rockfree/','/a-second-project/']){
   assert.equal(ref.searchParams.get('v'),version);
  }
  rootKeys.add(storageKey('library'));
+ assert.notEqual(storageKey('tone-overrides'),storageKey('library'));
+ assert.equal(storageKey('tone-overrides'),storageKey('library').replace('library','tone-overrides'));
  if(path==='/')assert.equal(storageKey('preferred-arrangement'),'fretlab-preferred-arrangement');
  const context={URL,self:{location:new URL(assetURL('decode-worker.js'))},importScripts:url=>check(url)};
  vm.runInNewContext(read('decode-worker.js'),context);
@@ -44,6 +46,7 @@ assert.equal(rootKeys.size,3);
 assert(WebAssembly.validate(readFileSync(siteRoot+'/vendor/vgmstream-cli.wasm')));
 const output=readdirSync(siteRoot,{recursive:true});
 assert(!output.some(path=>/\.(psarc|mp3|wem|sng|flac|env|zip|pem|key|tar\.gz)$/i.test(path)));
+assert(!output.some(path=>/\.fretlab\.json$/i.test(path)),'keep private song overrides outside the published site');
 assert(!output.some(path=>/\.wav$/i.test(path)&&!/^tape-(tick|latch)\.wav$/.test(path)));
 for(const file of output.filter(f=>/\.(css|html|js)$/i.test(f))){
  assert.doesNotMatch(read(file),/localhost:4173|127\.0\.0\.1:4173|\.chatgpt\.site|fonts\.googleapis|fonts\.gstatic/i);

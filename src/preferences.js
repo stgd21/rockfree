@@ -64,19 +64,21 @@ export function importPreferences(data,store){
 }
 
 export function rememberAudio($,host=window){
- const ids=['output','backingVolume','offset','monitor','channel'];
+ const ids=['output','backingVolume','offset','monitor','channel','externalRig'];
  for(const id of ids){
   const field=$(id),key=storageKey('audio-'+id);
+  if(!field)continue;
+  const toggle=id==='monitor'||id==='externalRig';
   try{
    const saved=host.localStorage.getItem(key);
-   if(id==='monitor'){
+   if(toggle){
     if(saved==='on'||saved==='off')field.checked=saved==='on';
    }else if(id==='channel'){
     if(saved==='0'||saved==='1')field.value=saved;
    }else if(saved!==null&&saved!==''&&+saved>=+field.min&&+saved<=+field.max)field.value=saved;
   }catch{}
   field.addEventListener('change',()=>{
-   try{host.localStorage.setItem(key,id==='monitor'?(field.checked?'on':'off'):field.value)}catch{}
+   try{host.localStorage.setItem(key,toggle?(field.checked?'on':'off'):field.value)}catch{}
   });
  }
 }

@@ -445,12 +445,14 @@
     return additions.length;
   }
   function rememberAudio($2, host = window) {
-    const ids = ["output", "backingVolume", "offset", "monitor", "channel"];
+    const ids = ["output", "backingVolume", "offset", "monitor", "channel", "externalRig"];
     for (const id2 of ids) {
       const field = $2(id2), key = storageKey("audio-" + id2);
+      if (!field) continue;
+      const toggle = id2 === "monitor" || id2 === "externalRig";
       try {
         const saved = host.localStorage.getItem(key);
-        if (id2 === "monitor") {
+        if (toggle) {
           if (saved === "on" || saved === "off") field.checked = saved === "on";
         } else if (id2 === "channel") {
           if (saved === "0" || saved === "1") field.value = saved;
@@ -459,7 +461,7 @@
       }
       field.addEventListener("change", () => {
         try {
-          host.localStorage.setItem(key, id2 === "monitor" ? field.checked ? "on" : "off" : field.value);
+          host.localStorage.setItem(key, toggle ? field.checked ? "on" : "off" : field.value);
         } catch {
         }
       });
@@ -731,7 +733,7 @@
     for (const source2 of sources) {
       for (const row of source2.rows) {
         const id2 = tapeKey(row), previous = songs.get(id2);
-        if (!previous || !previous.file && row.file) songs.set(id2, row);
+        if (!previous || !previous.file && row.file || row.file && previous.file && row.file.name === previous.file.name && row.file.size === previous.file.size && !previous.directory && !previous.configFile && (row.directory || row.configFile)) songs.set(id2, row);
       }
     }
     return [...songs.values()];
@@ -764,7 +766,7 @@
       try {
         const path2 = prefix + entry.name;
         if (entry.kind === "directory") await collect(entry, files, skipped, path2 + "/");
-        else if (isSong(entry.name)) files.push({ file: await entry.getFile(), path: path2 });
+        else if (isSong(entry.name)) files.push({ file: await entry.getFile(), path: path2, directory: dir, fileHandle: entry });
       } catch {
         skipped();
       }
@@ -779,8 +781,9 @@
     let skipped = 0;
     if (!selection) {
       if (source2.kind === "directory") await collect(source2.handle, files, () => skipped++);
-      else files.push({ file: await source2.handle.getFile(), path: source2.name });
+      else files.push({ file: await source2.handle.getFile(), fileHandle: source2.handle, path: source2.name });
     }
+    const configs = new Map(files.filter(({ file }) => /\.psarc\.fretlab\.json$/i.test(file.name)).map(({ file, path: path2 }) => [path2, file]));
     const queue = files.filter(({ file }) => isSong(file.name) && file.size <= 160 * 1024 * 1024);
     queue.sort((a, b) => Number(/_m\.psarc$/i.test(a.file.name)) - Number(/_m\.psarc$/i.test(b.file.name)));
     const cache = /* @__PURE__ */ new Map(), songs = [];
@@ -792,11 +795,12 @@
     let worker;
     try {
       let i = 0;
-      for (const { file, path: path2 } of queue) {
+      for (const { file, path: path2, directory, fileHandle } of queue) {
         progress(++i, queue.length);
         const fileStamp = stamp(file, path2);
+        const location2 = { file, directory, fileHandle, configFile: configs.get(path2 + ".fretlab.json") };
         if (cache.has(fileStamp)) {
-          for (const row of cache.get(fileStamp)) songs.push({ ...row, file, needsCover: !row.cover });
+          for (const row of cache.get(fileStamp)) songs.push({ ...row, ...location2, needsCover: !row.cover });
           continue;
         }
         worker ??= new Worker(assetURL("library-worker.js"));
@@ -821,7 +825,7 @@
           skipped++;
           continue;
         }
-        for (const row of rows) songs.push({ ...row, file, fileStamp });
+        for (const row of rows) songs.push({ ...row, ...location2, fileStamp });
       }
     } finally {
       worker?.terminate();
@@ -853,7 +857,7 @@
       const offline = [...sources.values()].filter((s) => !s.ready);
       const count = countSongs(rows);
       const source2 = sources.size === 1 ? [...sources.values()][0] : null;
-      let text = message || (count ? (source2 ? source2.name + " \xB7 " : "") + titleFor(count) : sources.size ? "No songs with backing audio found. Choose a different PSARC folder." : "Choose your PSARC folder to fill the rack.");
+      let text = message || (count ? (source2?.name ? source2.name + " \xB7 " : "") + titleFor(count) : sources.size ? "No songs with backing audio found. Choose a different PSARC folder." : "Choose your PSARC folder to fill the rack.");
       if (!message && offline.length) text = (count ? titleFor(count) + " \xB7 " : "") + "Reconnect " + offline[0].name + (offline.length > 1 ? " + " + (offline.length - 1) + " more" : "");
       const skipped = [...sources.values()].reduce((sum, s) => sum + (s.skipped || 0), 0);
       if (skipped) text += " \xB7 " + skipped + " unreadable";
@@ -1035,7 +1039,7 @@
   function mountLocalData(panel, $2) {
     const details = document.createElement("details");
     details.className = "local-data";
-    details.innerHTML = '<summary>Library &amp; settings</summary><p>Your tapes and settings stay in this browser profile. Reconnect if your browser asks for access again.</p><div id="localSources"></div><p id="localStatus" role="status"></p><h3>Move settings</h3><p>Transfer saved tones, preferred arrangement, sort order and tape sounds. Import keeps existing tones with the same name. Choose your music again on the new site.</p><div class="data-actions"><button type="button" id="exportSettings">Export settings</button><button type="button" id="importSettings">Import settings</button></div><input id="settingsFile" type="file" accept=".json,application/json" hidden><p id="transferStatus" role="status"></p>';
+    details.innerHTML = '<summary>Library &amp; settings</summary><p>Your tapes and settings stay in this browser profile. Reconnect if your browser asks for access again.</p><div id="localSources"></div><p id="localStatus" role="status"></p><h3>Move settings</h3><p>Transfer manual tones, preferred arrangement, sort order and tape sounds. Import keeps existing tones with the same name. Keep each song\u2019s .fretlab.json file with its PSARC and choose the folder on the new site.</p><div class="data-actions"><button type="button" id="exportSettings">Export settings</button><button type="button" id="importSettings">Import settings</button></div><input id="settingsFile" type="file" accept=".json,application/json" hidden><p id="transferStatus" role="status"></p>';
     panel.append(details);
     const list = $2("localSources"), status2 = $2("localStatus"), message = $2("transferStatus"), file = $2("settingsFile");
     $2("exportSettings").onclick = () => {
@@ -1393,7 +1397,7 @@
     const panes = drawer.querySelector(".panes");
     const practice = document.createElement("section");
     practice.className = "panel";
-    practice.innerHTML = `<h2>Highway</h2>
+    practice.innerHTML = `<div class="panel-heading"><span class="eyebrow">01 / PRACTICE</span></div><h2>Highway</h2>
   <fieldset class="path-choice" aria-describedby="pathHint">
    <legend>Preferred arrangement</legend>
    <div>${arrangementRoles.map((path2) => `<label><input type="radio" name="preferredArrangement" autocomplete="off" value="${path2}"><span>${path2}</span></label>`).join("")}</div>
@@ -1401,7 +1405,7 @@
   </fieldset>`;
     const preferredArrangement = mountArrangementPreference(practice.querySelector(".path-choice"));
     panes.append(practice, document.querySelector(".input-panel"), document.querySelector(".effects-panel"));
-    practice.append(document.querySelector(".highway-toolbar"), document.querySelector(".practice-controls"), document.querySelector(".volume-label"), $2("help"), $2("about"));
+    practice.append(document.querySelector(".highway-toolbar"), document.querySelector(".practice-controls"), $2("help"), $2("about"));
     $2("expandHighway").hidden = true;
     const effectsSound = document.createElement("label");
     effectsSound.className = "monitor check";
@@ -1435,6 +1439,11 @@
   <div id="liveTuner"><div class="tunerTitle">TUNER <span id="tunerState"></span></div></div>
  </div>
  <div class="deckLine"></div>
+ <div class="mix-strip" aria-label="Master volumes" role="group">
+  <label for="output">Mic<input id="output" aria-label="Mic volume" type="range" min="0" max="100" value="100"><output id="outputValue" for="output">100%</output></label>
+  <label for="backingVolume">Song<input id="backingVolume" aria-label="Song volume" type="range" min="0" max="1" step=".01" value=".6"><output id="backingVolumeValue" for="backingVolume">60%</output></label>
+ </div>
+ <div id="directNotice" hidden><strong>External rig</strong><span>Direct input \xB7 Fretlab effects bypassed</span></div>
  <div class="amp-panel">
   <div class="amp-heading"><button type="button" id="ampPower" aria-label="Amp power"></button>
    <label class="amp-select" for="amp">Amp</label>
@@ -1447,11 +1456,27 @@
  </div>
  </div>
  <div id="deckInfo" role="status"></div>
+ </section>
+ <section class="song-tones" id="songTones" aria-label="Song tones">
+  <div class="tone-heading"><h2>Song tones</h2><span id="toneCount"></span></div>
+  <div class="tone-modes" role="group" aria-label="Tone source">
+   <label><input type="radio" id="followTone" name="toneMode" checked autocomplete="off"><span>Follow song</span></label>
+   <label><input type="radio" id="manualTone" name="toneMode" autocomplete="off"><span>Manual</span></label>
+  </div>
+  <div class="tone-list" id="toneList" aria-label="Tone changes"></div>
+  <div id="toneTools">
+   <div class="tone-summary"><span id="toneStatus" role="status"></span>
+    <button type="button" id="exportToneFile" title="Download tone overrides for this PSARC" aria-label="Download tone overrides" hidden>
+     <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v10m-4-4 4 4 4-4M3 12v5h14v-5"/></svg></button>
+   </div>
+   <button id="editSongTone" type="button">Edit tone</button>
+  </div>
  </section>`;
     deck2.querySelector(".deckLine").append($2("arrangement").closest(".arr-row"), $2("deckKeys"));
     deck2.querySelector(".amp-select").append($2("amp"));
     deck2.querySelector(".amp-panel").append($2("ampControls"));
-    deck2.querySelector(".effects-heading").append($2("followTone").closest("label"), $2("showRig"));
+    deck2.querySelector(".effects-heading").append($2("showRig"));
+    $2("rigParts").remove();
     $2("preview").onclick = () => actions.audition();
     $2("liveTuner").append(document.querySelector(".tuner-heading"), $2("note"), document.querySelector(".tuner-scale"), $2("cents"));
     const search = $2("tapeSearch"), rack = $2("rack");
@@ -1468,7 +1493,7 @@
     rack.onpointerleave = () => {
       hovered = null;
     };
-    $2("followTone").addEventListener("click", (e) => {
+    for (const id2 of ["followTone", "manualTone"]) $2(id2).addEventListener("click", (e) => {
       if (e.detail) e.currentTarget.blur();
     });
     const demo2 = { tuning: "E standard", title: "First light", artist: "Fretlab \u2022 Warm-up", duration: 17 };
@@ -1559,6 +1584,7 @@
       sync();
       deck2.hidden = false;
       panel.classList.add("browsing");
+      actions.onShow?.();
       browse.setAttribute("aria-expanded", "true");
       browse.title = "Hide tapes (Esc)";
       browse.textContent = "\xD7  Tapes";
@@ -1569,6 +1595,7 @@
       actions.stopPreview();
       deck2.hidden = true;
       panel.classList.remove("browsing");
+      actions.onHide?.();
       browse.setAttribute("aria-expanded", "false");
       browse.title = "Pause and browse tapes";
       browse.textContent = "\u25A4  Tapes";
@@ -1631,7 +1658,6 @@
       drawer.showModal();
     };
     $2("done").onclick = () => drawer.close();
-    $2("editRig").addEventListener("click", () => drawer.close(), true);
     for (const b of practice.querySelectorAll("button:not(#spacingReset)")) b.addEventListener("click", () => drawer.close(), true);
     for (const id2 of ["helpDialog", "aboutDialog"]) panel.append($2(id2));
     search.oninput = () => {
@@ -1663,7 +1689,7 @@
       async openFile(file, handle) {
         if (loading || actions.blocked()) return;
         if (deck2.hidden) show();
-        const entry = { file, title: file.name.replace(/\.psarc$/i, ""), artist: "" };
+        const entry = { file, fileHandle: handle, title: file.name.replace(/\.psarc$/i, ""), artist: "" };
         await insert(entry, null, handle);
       }
     });
@@ -1767,6 +1793,18 @@
   }
 
   // src/loop-edges.js
+  var validLoop = (a, b, duration) => a >= 0 && b <= duration && b > a + 0.25;
+  function activeLoop($2, duration) {
+    if (!$2("loop").checked) return null;
+    const a = +$2("loopA").value, b = +$2("loopB").value;
+    return validLoop(a, b, duration) ? { a, b } : null;
+  }
+  function loopTime(t, range) {
+    if (!range) return t;
+    const { a, b } = range;
+    if (t < a) return a;
+    return t < b ? t : a + (t - b) % (b - a);
+  }
   var loopStamp = (t) => {
     const cs = Math.round(t * 100);
     return Math.floor(cs / 6e3) + ":" + (cs % 6e3 / 100).toFixed(2).padStart(5, "0");
@@ -1792,6 +1830,7 @@
       $2("loopB").value = b;
       const t = actions.clock();
       if (t < a || t >= b) actions.seek(a);
+      else actions.loopChanged?.();
       paint();
     }
     function move(e) {
@@ -1878,7 +1917,6 @@
         if (!enabled) return;
         const [lo, hi] = limits(i, pair);
         el.style.left = 100 * pair[i] / actions.duration() + "%";
-        el.style.setProperty("--inside", 15 * (pair[1] - pair[0]) / actions.duration() + "%");
         el.setAttribute("aria-valuemin", String(lo));
         el.setAttribute("aria-valuemax", String(hi));
         el.setAttribute("aria-valuenow", String(pair[i]));
@@ -1966,7 +2004,7 @@
     const viewport = $2("highwayView");
     const hud = element("div", "song-hud", viewport);
     const timing = element("div", "phrase-timing", hud);
-    const clock2 = element("span", "phrase-clock", timing);
+    const clock3 = element("span", "phrase-clock", timing);
     const range = element("span", "phrase-range", timing);
     range.hidden = true;
     range.innerHTML = '<span class="sr-only">Loop </span><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10V8a3 3 0 0 1 3-3h12m-3-3 3 3-3 3m4 2v2a3 3 0 0 1-3 3H3m3 3-3-3 3-3"/></svg>';
@@ -1984,11 +2022,11 @@
     help.textContent = "Drag to scrub. Arrow keys seek one second. Page Up and Page Down move between phrases. Double-click or press L to loop the current phrase. Drag the blue handles to resize. With a handle focused, use arrow keys for tenths of a second, or Shift and arrows for seconds.";
     let bars = element("div", "phrase-bars", track);
     const loop = element("div", "phrase-loop", track);
-    let markers = element("div", "tone-marks", track);
+    let markers = element("div", "tone-marks", rail);
     const cursor = element("div", "phrase-needle", track);
     const tip = element("div", "phrase-tip", track);
     tip.hidden = true;
-    for (const node2 of [bars, loop, markers, cursor, tip]) node2.setAttribute("aria-hidden", "true");
+    for (const node2 of [bars, loop, cursor, tip]) node2.setAttribute("aria-hidden", "true");
     const row = element("div", "phrase-info", hud);
     const name = element("span", "phrase-title", row);
     const repeat = element("button", "loop-phrase", row);
@@ -2000,7 +2038,7 @@
     tone.setAttribute("role", "status");
     const amp = element("span", "tone-amp", tone);
     const preset = element("span", "tone-preset", tone);
-    let song, phrases = [], events = [], duration = 0, current = -1, active, time = -1, loopKey = "", flash;
+    let song, phrases = [], events = [], duration = 0, current = -1, active, time = -1, loopKey = "", flash, highlight = -1;
     const hideTip = () => {
       tip.hidden = true;
     };
@@ -2015,7 +2053,9 @@
       const bars2 = document.createElement("div"), markers2 = document.createElement("div");
       bars2.className = "phrase-bars";
       markers2.className = "tone-marks";
-      for (const el of [bars2, markers2]) el.setAttribute("aria-hidden", "true");
+      bars2.setAttribute("aria-hidden", "true");
+      markers2.setAttribute("role", "group");
+      markers2.setAttribute("aria-label", "Tone changes");
       for (const p of phrases2) {
         const node2 = element("i", "phrase-segment", bars2);
         p.node = node2;
@@ -2028,8 +2068,23 @@
         if (s.time <= 0 || s.time >= duration2) continue;
         element("i", "section-divider", bars2).style.left = percent(s.time / duration2);
       }
-      for (const e of events2.slice(1)) {
-        const marker = element("i", "tone-mark", markers2);
+      for (const [i, e] of events2.entries()) {
+        const marker = element("button", "tone-mark", markers2);
+        marker.type = "button";
+        marker.setAttribute("aria-pressed", "false");
+        const gap = Math.min(e.time - (events2[i - 1]?.time ?? -Infinity), (events2[i + 1]?.time ?? Infinity) - e.time);
+        if (Number.isFinite(gap)) marker.style.maxWidth = percent(gap / duration2);
+        const description = [label(e.time), sectionAt(song2, e.time), toneLabel(e), e.preset ? "Edited" : ""].filter(Boolean).join(" \xB7 ");
+        marker.setAttribute("aria-label", "Select tone " + description);
+        if (e.preset) marker.classList.add("custom");
+        marker.onpointerenter = marker.onfocus = () => showTip(e.time, description);
+        marker.onpointerleave = marker.onblur = hideTip;
+        marker.onclick = () => {
+          if (!actions.ready() || editing()) return;
+          hideTip();
+          if (actions.playing?.()) scrub.seek(e.time);
+          else actions.selectTone?.(i);
+        };
         marker.style.left = percent(e.time / duration2);
       }
       const data = { duration: duration2, events: events2, phrases: phrases2, bars: bars2, markers: markers2 };
@@ -2038,7 +2093,9 @@
     }
     function reset(next, timeline) {
       if (phrases[current]) phrases[current].node.style.removeProperty("--passed");
+      markers.children[highlight]?.setAttribute("aria-pressed", "false");
       time = -1;
+      highlight = -1;
       flash?.cancel();
       tip.hidden = true;
       song = next;
@@ -2053,25 +2110,34 @@
       track.setAttribute("aria-valuemax", String(duration));
     }
     function showTone(t) {
-      const e = events[indexAt(events, t)];
+      const index = actions.selectedTone?.() ?? -1;
+      const live = indexAt(events, t);
+      const previewing = index >= 0 && index !== live;
+      const e = events[previewing ? index : live];
+      if (highlight !== index) {
+        markers.children[highlight]?.setAttribute("aria-pressed", "false");
+        markers.children[index]?.setAttribute("aria-pressed", "true");
+        highlight = index;
+      }
       const manual = !$2("followTone").checked;
+      const direct = $2("externalRig")?.checked;
       const selected = $2("amp").selectedOptions[0]?.textContent;
-      const unavailable = !manual && e?.id < 0;
-      const text = manual || !e ? selected : unavailable ? (e.amp || "Amp") + " \xB7 unavailable" : e.amp;
-      const sub = manual ? "Manual tone" : e?.name || "";
+      const unavailable = !direct && !manual && e?.id < 0 && !e.preset;
+      const text = direct ? "External rig" : manual || !e ? selected : unavailable ? (e.amp || "Amp") + " \xB7 unavailable" : e.amp;
+      const sub = direct ? "Direct input" : manual ? "Manual tone" : (previewing ? "Preview \xB7 " : "") + (e?.name || "") + (e?.preset ? " \xB7 Edited" : "");
       if (amp.textContent === text && preset.textContent === sub && active === e) return;
       amp.textContent = text;
       preset.textContent = sub;
       tone.title = unavailable ? "Keeping " + selected + " \xB7 requested " + toneLabel(e) : manual && e ? "Song preset \xB7 " + toneLabel(e) : [text, sub].filter(Boolean).join(" \xB7 ");
       flash?.cancel();
-      if (active && active !== e && !manual && e && e.id >= 0 && !scrub.active() && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (active && active !== e && !direct && !manual && e && e.id >= 0 && !scrub.active() && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
         flash = tone.animate([{ color: "#fff", textShadow: "0 0 9px #ffce61", transform: "translateY(-3px)" }, { color: "#ffd180", transform: "translateY(0)" }], { duration: 950 });
       }
       active = e;
     }
     function updateLoop() {
       const [a, b] = edges.range();
-      const enabled = $2("loop").checked && a >= 0 && b <= duration + 0.1 && b > a + 0.25;
+      const enabled = $2("loop").checked && validLoop(a, b, duration);
       const key = [a, b, enabled, current].join("/");
       if (key === loopKey) return;
       if (!enabled && !loop.hidden) hideTip();
@@ -2113,7 +2179,7 @@
       if (name.textContent !== section) name.textContent = section;
       track.setAttribute("aria-valuenow", String(+time.toFixed(3)));
       const stamp2 = label(time) + " / " + label(duration);
-      if (clock2.textContent !== stamp2) clock2.textContent = stamp2;
+      if (clock3.textContent !== stamp2) clock3.textContent = stamp2;
       const description = section + " " + label(time) + " of " + label(duration);
       if (track.getAttribute("aria-valuetext") !== description) track.setAttribute("aria-valuetext", description);
       showTone(time);
@@ -2125,7 +2191,7 @@
       if (snap && e.clientY >= rect.bottom - 10) {
         const tolerance = duration * 6 / rect.width;
         const i = indexAt(events, t);
-        const closest = events.slice(Math.max(1, i), i + 2).sort((a, b) => Math.abs(t - a.time) - Math.abs(t - b.time))[0];
+        const closest = events.slice(Math.max(0, i), i + 2).sort((a, b) => Math.abs(t - a.time) - Math.abs(t - b.time))[0];
         if (closest && Math.abs(t - closest.time) <= tolerance) t = closest.time;
       }
       return t;
@@ -2144,6 +2210,7 @@
       if (!actions.ready() || editing()) return;
       if ($2("loop").checked && !force) {
         $2("loop").checked = false;
+        actions.loopChanged?.();
         updateLoop();
         return;
       }
@@ -2197,10 +2264,10 @@
       const name = String(tone?.Name || key || "Unknown tone").replace(/^\$\[\d+\]/, "").replaceAll("_", " ");
       return { time, key, tone, id: id2, name, amp: models2[id2]?.name || amp?.Key || "" };
     };
-    const base = attr.Tone_Base || attr.Tone_A || attr.Tones[0].Key;
+    const base = attr.Tone_Base || attr.Tone_A || attr.Tones[0].Key || attr.Tones[0].Name;
     const events = [resolve(0, base)];
     for (const e of [...song.source.sng?.tone || []].sort((a, b) => a.time - b.time)) {
-      if (!Number.isFinite(e.time) || e.time < 0 || e.time > song.duration) continue;
+      if (!Number.isFinite(e.time) || e.time < 0 || e.time >= song.duration) continue;
       const key = attr["Tone_" + "ABCD"[e.id]] || base;
       if (events.at(-1)?.time === e.time) events.pop();
       if (!events.length || lower2(events.at(-1).key) !== lower2(key)) events.push(resolve(e.time, key));
@@ -2213,7 +2280,7 @@
   }) {
     const box = $2("followTone"), status2 = $2("toneStatus");
     const cache = /* @__PURE__ */ new WeakMap();
-    let current, last = -2;
+    let current, last = -2, bypassed = false;
     function manual() {
       box.checked = false;
       last = -2;
@@ -2227,11 +2294,6 @@
         onMode(true);
       }
     };
-    for (const id2 of ["drive", "tone", "echo", "delay", "amp", "preset", "ampControls"])
-      $2(id2).addEventListener("input", () => {
-        if (["drive", "tone", "echo", "delay"].includes(id2)) $2("preset").value = "";
-        manual();
-      });
     function getEvents(song) {
       let data = cache.get(song);
       if (!data || data.duration !== song.duration) {
@@ -2240,8 +2302,8 @@
       }
       return data.events;
     }
-    function follow(song, time) {
-      const timeline = getEvents(song);
+    function follow(song, time, timeline = getEvents(song)) {
+      if (bypassed) return timeline;
       if (timeline !== current) {
         current = timeline;
         last = -2;
@@ -2253,16 +2315,16 @@
         status2.textContent = "No song presets available";
         return timeline;
       }
-      const { tone, key, id: id2, amp: displayName } = timeline[index];
+      const { tone, key, id: id2, amp: displayName, preset } = timeline[index];
       const gear = tone?.GearList, amp = gear?.Amp;
-      const lower3 = (x) => String(x || "").toLowerCase();
-      if (id2 < 0) {
+      const lower4 = (x) => String(x || "").toLowerCase();
+      if (id2 < 0 && !preset) {
         status2.textContent = (displayName || key || "Tone") + " unavailable \xB7 keeping " + $2("amp").selectedOptions?.[0]?.textContent;
         return timeline;
       }
-      const knobs = new Map(Object.entries(amp.KnobValues || {}).map(([k, v]) => [lower3(k), Number(v)]));
-      const settings = models2[id2].knobs.map(([, d, min, max, , k]) => {
-        const x = knobs.get(lower3(k));
+      const knobs = new Map(Object.entries(amp?.KnobValues || {}).map(([k, v]) => [lower4(k), Number(v)]));
+      const settings = (models2[id2]?.knobs || []).map(([, d, min, max, , k]) => {
+        const x = knobs.get(lower4(k));
         return Number.isFinite(x) ? Math.max(min, Math.min(max, x)) : d;
       });
       $2("drive").value = 0;
@@ -2271,12 +2333,406 @@
       $2("delay").value = 280;
       $2("preset").value = "clean";
       $2("amp").value = String(id2);
-      $2("savedTone").value = "";
       select(settings, tone, timeline[index]);
-      status2.textContent = timeline[index].name + " \xB7 following song";
+      status2.textContent = preset ? "Saved override" : "Following song";
       return timeline;
     }
-    return { follow, timeline: getEvents, manual };
+    return {
+      follow,
+      timeline: getEvents,
+      manual,
+      reset() {
+        last = -2;
+      },
+      bypass(on) {
+        bypassed = on;
+        last = -2;
+      }
+    };
+  }
+
+  // src/tone-overrides.js
+  var format = "fretlab-song-tones";
+  var maxSize = 8 * 1024 * 1024;
+  var lower3 = (s) => String(s ?? "").trim().toLowerCase();
+  var object = (x) => x && typeof x === "object" && !Array.isArray(x);
+  var eventId = (e) => JSON.stringify([e.part, e.tone, e.time]);
+  var toneKey = (e) => lower3(e.tone?.Key || e.key || e.tone?.Name);
+  var sidecarName = (file) => file.name + ".fretlab.json";
+  var defaultFx = ["0", "55", "0", "280"];
+  function partId(song, arrangements2) {
+    const identity = (a) => {
+      const attr = a.source?.attributes || {};
+      return JSON.stringify([songKey(a), lower3(attr.PersistentID), lower3(attr.SongAsset), lower3(a.name)]);
+    };
+    const key = identity(song);
+    const ordinal = arrangements2.filter((a) => identity(a) === key).indexOf(song);
+    return key + "#" + Math.max(0, ordinal);
+  }
+  var location = (part2, event) => ({ part: part2, tone: toneKey(event), time: event.time });
+  function matchingEvents(events, event) {
+    return events.filter((other) => toneKey(other) === toneKey(event));
+  }
+  function applyOverrides(records, part2, events) {
+    return events.map((e) => {
+      const preset = records.get(eventId(location(part2, e)));
+      if (!preset) return e;
+      const amp = preset.rig.gear.Amp;
+      return { ...e, preset, amp: amp ? (gearFor(amp.key)?.name || amp.key) + (amp.bypass ? " \xB7 off" : "") : "No amp" };
+    });
+  }
+  function validate(row) {
+    if (!object(row) || typeof row.part !== "string" || !row.part || typeof row.tone !== "string" || !Number.isFinite(row.time) || row.time < 0 || !Array.isArray(row.fx) || row.fx.length !== 4 || !row.fx.every((v, i) => ["string", "number"].includes(typeof v) && String(v).trim() !== "" && Number.isFinite(+v) && +v >= (i === 3 ? 80 : 0) && +v <= [100, 100, 60, 700][i]) || !object(row.rig?.gear) || !Number.isFinite(row.rig.volume) || row.rig.volume > 0 || row.rig.volume < -60)
+      throw Error("Invalid preset");
+    for (const [slot, device] of Object.entries(row.rig.gear)) {
+      if (!slots.includes(slot) || typeof device?.key !== "string" || !object(device.values) || !Object.values(device.values).every((v) => typeof v === "number" && Number.isFinite(v) || typeof v === "string")) throw Error("Invalid device");
+      const model = gearFor(device.key);
+      if (model && !(slot === "Cabinet" ? model.kind === "Cabinet" : model.category === (slot === "Amp" ? "Amp" : slot.startsWith("Rack") ? "Rack" : "Pedal")))
+        throw Error("Invalid slot");
+    }
+    const name = String(row.rig.name || row.tone);
+    return { part: row.part, tone: row.tone, time: row.time, rig: restoreRig({ rig: row.rig, name }), fx: row.fx.map(String) };
+  }
+  function decodeOverrides(text, archive) {
+    if (typeof text !== "string" || text.length > maxSize) throw Error("Invalid size");
+    const data = JSON.parse(text);
+    if (data?.format !== format || data.version !== 1 || data.archive !== archive || !Array.isArray(data.overrides))
+      throw Error("Unrecognized tone file");
+    const rows = /* @__PURE__ */ new Map();
+    for (const item of data.overrides) {
+      const row = validate(item), id2 = eventId(row);
+      if (rows.has(id2)) throw Error("Duplicate tone change");
+      rows.set(id2, row);
+    }
+    return rows;
+  }
+  function encode(records, archive) {
+    const text = JSON.stringify({ format, version: 1, archive, overrides: [...records.values()] }, null, 2) + "\n";
+    if (new Blob([text]).size > maxSize) throw Error("Tone file too large.");
+    return text;
+  }
+  function toneCache(factory) {
+    function request(archive, value) {
+      return new Promise((resolve, reject) => {
+        const db = (factory || globalThis.indexedDB).open(storageKey("tone-overrides"), 1);
+        db.onupgradeneeded = () => db.result.createObjectStore("files");
+        db.onerror = db.onblocked = () => reject(Error("Tone storage unavailable"));
+        db.onsuccess = () => {
+          try {
+            const tx = db.result.transaction("files", value ? "readwrite" : "readonly"), store = tx.objectStore("files");
+            const op = value ? store.put(value, archive) : store.get(archive);
+            tx.oncomplete = () => resolve(op.result);
+            tx.onabort = () => reject(tx.error);
+          } catch (e) {
+            reject(e);
+          } finally {
+            db.result.close();
+          }
+        };
+      });
+    }
+    return { read: (key) => request(key), put: request };
+  }
+  async function parse(file, archive) {
+    if (file.size > maxSize) throw Error("Tone file too large");
+    return decodeOverrides(await file.text(), archive);
+  }
+  async function findFile(directory, name) {
+    try {
+      return await directory.getFileHandle(name);
+    } catch (e) {
+      if (e.name !== "NotFoundError") throw e;
+    }
+  }
+  async function permitted(handle, mode, ask) {
+    const method = ask ? "requestPermission" : "queryPermission";
+    return !handle?.[method] || await handle[method]({ mode }) === "granted";
+  }
+  async function openToneFile(entry, archive, { cache = toneCache(), host = globalThis } = {}) {
+    const { directory, file, configFile, fileHandle } = entry, name = sidecarName(file);
+    let handle, records = /* @__PURE__ */ new Map(), pending = /* @__PURE__ */ new Set(), message = "", cached, warning = "";
+    try {
+      cached = await cache.read(archive);
+      if (cached) {
+        records = decodeOverrides(cached.text, archive);
+        pending = new Set(cached.pending);
+        if (!directory && fileHandle && cached.input && cached.handle?.name === name) {
+          try {
+            if (await fileHandle.isSameEntry(cached.input)) handle = cached.handle;
+          } catch {
+          }
+        }
+      }
+    } catch {
+      warning = "Could not read the browser backup.";
+    }
+    function merge(disk) {
+      for (const id2 of pending) {
+        if (records.has(id2)) disk.set(id2, records.get(id2));
+        else disk.delete(id2);
+      }
+      return disk;
+    }
+    async function backup(text, dirty) {
+      const data = { text, pending: [...dirty] };
+      if (handle && fileHandle) {
+        try {
+          return await cache.put(archive, { ...data, handle, input: fileHandle });
+        } catch {
+        }
+      }
+      return cache.put(archive, data);
+    }
+    try {
+      if (directory) handle = await findFile(directory, name);
+      const sidecar = configFile || (handle && await permitted(handle, "read", false) ? await handle.getFile() : null);
+      if (sidecar) {
+        records = merge(await parse(sidecar, archive));
+        const text = encode(records, archive);
+        if (cached?.text !== text) try {
+          await backup(text, pending);
+        } catch {
+        }
+      } else if (directory && !handle) {
+        records = merge(/* @__PURE__ */ new Map());
+      }
+      if (pending.size) message = "Using edits saved in this browser.";
+    } catch {
+      warning = "Cannot read the tone file. Fretlab will leave it intact.";
+    }
+    async function target() {
+      let dir = directory;
+      if (dir) {
+        if (!await permitted(dir, "readwrite", true)) return;
+      } else if (handle) {
+        if (!await permitted(handle, "readwrite", true)) return;
+        try {
+          await handle.getFile();
+          return handle;
+        } catch (e) {
+          if (e.name !== "NotFoundError") throw e;
+        }
+      }
+      if (!dir) {
+        if (!fileHandle || !host.showDirectoryPicker || configFile) return;
+        dir = await host.showDirectoryPicker({ mode: "readwrite", startIn: fileHandle, id: "fretlab-tones" });
+        const source2 = await dir.getFileHandle(file.name);
+        if (!await fileHandle.isSameEntry(source2)) throw Error("Choose the folder containing this PSARC.");
+      }
+      return await findFile(dir, name) || dir.getFileHandle(name, { create: true });
+    }
+    async function save(part2, events, preset) {
+      let next = new Map(records), written = false, note = "", dest;
+      const dirty = new Set(pending);
+      try {
+        dest = await target();
+        if (dest) {
+          if (dest.name !== name || !dest.name.toLowerCase().endsWith(".psarc.fretlab.json") || fileHandle && await dest.isSameEntry?.(fileHandle)) throw Error("Incorrect file");
+          const existing = await dest.getFile();
+          if (existing.size) next = merge(await parse(existing, archive));
+        }
+      } catch (error) {
+        if (error.name === "AbortError") throw error;
+        note = "The file was left unchanged.";
+        dest = null;
+      }
+      for (const e of events) {
+        const point = location(part2, e), id2 = eventId(point);
+        if (preset) next.set(id2, validate({ ...point, ...preset }));
+        else next.delete(id2);
+        dirty.add(id2);
+      }
+      const text = encode(next, archive);
+      if (dest) {
+        let writer;
+        try {
+          writer = await dest.createWritable();
+          await writer.write(text);
+          await writer.close();
+          written = true;
+          handle = dest;
+          dirty.clear();
+        } catch {
+          try {
+            await writer?.abort();
+          } catch {
+          }
+          note = "Could not write the tone file.";
+        }
+      }
+      let backedUp = false;
+      try {
+        await backup(text, dirty);
+        backedUp = true;
+      } catch {
+      }
+      if (!written && !backedUp) throw Error("Could not save. Allow folder access or browser storage and try again.");
+      records = next;
+      pending = dirty;
+      if (written) warning = "";
+      message = written ? "Saved beside the PSARC." : "Saved in this browser. " + note;
+      return { written, message: message.trim() };
+    }
+    return {
+      name,
+      save,
+      get records() {
+        return records;
+      },
+      get message() {
+        return message.trim();
+      },
+      get warning() {
+        return warning;
+      },
+      get hint() {
+        if (directory || handle) return name;
+        if (fileHandle && host.showDirectoryPicker) return "On save, choose the folder containing " + file.name + ".";
+        return "Saved in this browser. Download a JSON copy from Song tones.";
+      },
+      get localOnly() {
+        return pending.size > 0;
+      },
+      json: () => encode(records, archive)
+    };
+  }
+
+  // src/tone-panel.js
+  var clock = (t) => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+  function sectionName(song, event) {
+    const sections = song.sections || [];
+    const name = sections[indexAt(sections, event.time)]?.name || "Intro";
+    return name.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  function tonePanel($2, base, choose) {
+    const host = $2("songTones"), list = $2("toneList"), edit = $2("editSongTone"), status2 = $2("toneStatus");
+    const download = $2("exportToneFile");
+    const parts = /* @__PURE__ */ new WeakMap();
+    let file, songs = [], current, selected = -1, playing2 = -1, visible = false, direct = false;
+    const eventsFor = (song) => parts.get(song)?.events || base(song);
+    function reload() {
+      for (const song of songs) {
+        const part2 = partId(song, songs);
+        parts.set(song, { part: part2, events: applyOverrides(file.records, part2, base(song)) });
+      }
+    }
+    function attach(items, source2) {
+      file = source2;
+      songs = items;
+      reload();
+    }
+    function render(song, events) {
+      const fragment = document.createDocumentFragment();
+      const hasEvents = !!events.length;
+      host.classList.toggle("no-tones", !hasEvents);
+      $2("toneCount").textContent = hasEvents ? events.length + " " + (events.length === 1 ? "section" : "sections") : "Manual";
+      $2("followTone").disabled = !hasEvents || direct;
+      if (!hasEvents) {
+        const empty = document.createElement("div");
+        empty.className = "tones-empty";
+        empty.innerHTML = '<span aria-hidden="true">\u25C7</span><strong></strong><p></p>';
+        empty.querySelector("strong").textContent = song.source ? "No song presets" : "Warm-up";
+        empty.querySelector("p").textContent = song.source ? "Use a manual tone for this arrangement." : "Choose a tape to see its tone changes here.";
+        fragment.append(empty);
+      }
+      for (const [i, event] of events.entries()) {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "tone-row";
+        row.innerHTML = '<i aria-hidden="true"></i><time></time><span><strong></strong><small></small></span>';
+        const section = sectionName(song, event);
+        row.querySelector("time").textContent = clock(event.time);
+        row.querySelector("strong").textContent = event.name;
+        row.querySelector("small").textContent = [section, event.amp].filter(Boolean).join(" \xB7 ");
+        row.title = [clock(event.time) + " \u2013 " + clock(events[i + 1]?.time ?? song.duration), section, event.name, event.amp].filter(Boolean).join(" \xB7 ");
+        if (event.preset) {
+          row.classList.add("custom");
+          const tag = document.createElement("b");
+          tag.textContent = "Edited";
+          row.append(tag);
+        }
+        row.onclick = () => choose(i);
+        row.onkeydown = (e) => {
+          const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: events.length - 1 }[e.key];
+          if (next == null) return;
+          e.preventDefault();
+          list.children[next]?.focus();
+        };
+        fragment.append(row);
+      }
+      list.replaceChildren(fragment);
+      list.scrollTop = 0;
+      download.hidden = !parts.has(song) || !file?.records.size && !file?.localOnly;
+      download.title = "Download " + (file?.name || "tone overrides");
+    }
+    function reveal(explicit = false) {
+      const row = list.children[selected];
+      if (!row || !visible) return;
+      if (explicit && matchMedia("(max-width:740px)").matches) host.scrollIntoView({ block: "nearest" });
+      const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      if (top < 0 || top + row.offsetHeight > list.clientHeight) list.scrollTop += top - (list.clientHeight - row.offsetHeight) / 2;
+    }
+    function update(song, events, index, active, external) {
+      const changed = current !== events || direct !== external;
+      const shown = !$2("deck").hidden;
+      if (!changed && selected === index && playing2 === active && visible === shown) return;
+      const moved = selected !== index || changed || !visible && shown;
+      direct = external;
+      visible = shown;
+      if (changed) {
+        current = events;
+        render(song, events);
+      }
+      selected = index;
+      playing2 = active;
+      if (events.length) {
+        for (const [i, row] of Array.from(list.children).entries()) {
+          row.setAttribute("aria-pressed", String(i === selected));
+          if (i === playing2) row.setAttribute("aria-current", "time");
+          else row.removeAttribute("aria-current");
+        }
+        if (moved) reveal();
+      }
+      host.classList.toggle("external", external);
+      edit.textContent = external ? "External rig enabled" : index < 0 ? "Edit manual tone" : "Edit tone";
+      edit.disabled = external;
+      if (external) status2.textContent = "Direct input \xB7 effects off";
+      else if (!events.length || index < 0) status2.textContent = "Manual tone";
+      else if (changed && file?.warning) status2.textContent = file.warning;
+      else if (changed && file?.localOnly && file.message) status2.textContent = file.message;
+      else if (index !== playing2) status2.textContent = "Preview \xB7 " + clock(events[index].time) + " \xB7 position unchanged";
+      else if (events[index]?.preset) status2.textContent = file?.localOnly ? "Saved in this browser" : "Saved override";
+      else if (events[index]?.id >= 0) status2.textContent = "Following song";
+    }
+    function context2(song, event) {
+      const data = parts.get(song);
+      if (!data || !event) return;
+      const matches = matchingEvents(data.events, event);
+      const index = data.events.indexOf(event);
+      const range = clock(event.time) + " \u2013 " + clock(data.events[index + 1]?.time ?? song.duration);
+      return {
+        event,
+        matches,
+        range,
+        section: sectionName(song, event),
+        part: $2("arrangement").selectedOptions[0]?.textContent || song.name,
+        hint: file.hint,
+        async save(all, preset) {
+          const result = await file.save(data.part, all ? matches : [event], preset);
+          reload();
+          return result;
+        }
+      };
+    }
+    download.onclick = () => {
+      const url = URL.createObjectURL(new Blob([file.json()], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5e3);
+    };
+    return { attach, update, context: context2, eventsFor, reveal };
   }
 
   // src/amp-dials.js
@@ -2510,10 +2966,10 @@
     "Cabinet": "#e9b67d"
   };
   var detail = (d) => d.mic ? (d.mic === "57" ? "Dynamic 57" : d.mic) + " \xB7 " + (d.position === "OffAxis" ? "Off-axis" : d.position) : "Direct speaker";
-  var manualMessage = "Manual tone \xB7 turn on Follow song tones to restore the song preset.";
+  var manualMessage = "Manual tone \xB7 Save tone keeps a copy in this browser.";
   function mountRigEditor($2, getRig, commit) {
     const dialog = $2("rigDialog"), inspector = $2("rigInspector"), board = $2("rigBoard");
-    let selected = "Amp";
+    let selected = "Amp", songEdit = false;
     const selectedDevice = () => getRig().gear[selected];
     const selectedModel = () => gearFor(selectedDevice()?.key);
     const updateLevel = () => {
@@ -2525,9 +2981,6 @@
     function summary() {
       const rig = getRig();
       const busy2 = Object.values(rig.gear).filter((g) => !g.bypass), active = busy2.length;
-      const drive = busy2.map((g) => gearFor(g.key)).find((d) => d?.kind === "Drive");
-      const count = Object.keys(rig.gear).length;
-      $2("rigSummary").textContent = count ? (drive?.name || count + (count === 1 ? " device" : " devices")) + " \xB7 " + active + " active" : "Choose pedals, a cabinet and racks";
       $2("rigCount").textContent = active + " active";
       $2("rigLevel").textContent = (+$2("inputTrim").value > 0 ? "+" : "") + $2("inputTrim").value + " dB";
     }
@@ -2564,7 +3017,7 @@
     }
     function changed(redraw = true) {
       commit(selected);
-      setMessage(manualMessage);
+      setMessage(songEdit ? "Previewing your changes. Close to discard them." : manualMessage);
       if (redraw) {
         paintBoard();
         paintInspector();
@@ -2662,19 +3115,24 @@
     }
     function refresh() {
       summary();
-      $2("rigFollow").checked = $2("followTone").checked;
       if (!dialog.open) return;
       const rig = getRig();
       $2("rigTitle").textContent = rig.name.replaceAll("_", " ");
       $2("rigVolume").value = rig.volume;
       updateLevel();
-      setMessage($2("followTone").checked ? "Editing a device switches to manual mode." : manualMessage);
+      setMessage(songEdit ? "Play your guitar to hear edits. Close to discard them." : manualMessage);
       paintBoard();
       paintInspector();
     }
-    function open(slot) {
+    function open(slot, section = false) {
+      songEdit = section;
+      dialog.classList.toggle("editing-song", section);
+      $2("manualSave").hidden = section;
+      $2("songSave").hidden = !section;
+      $2("toneExtras").open = false;
       dialog.showModal();
-      $2("rigName").value = $2("toneName").value;
+      dialog.scrollTop = 0;
+      dialog.querySelector(".rig-body").scrollTop = 0;
       if (typeof slot === "string") selected = slot;
       else if (!selectedDevice()) selected = getRig().gear.Amp ? "Amp" : "PrePedal1";
       refresh();
@@ -2683,16 +3141,9 @@
       getRig().volume = +$2("rigVolume").value;
       updateLevel();
       commit("Volume");
-      setMessage(manualMessage);
+      setMessage(songEdit ? "Previewing your level. Save to keep it." : manualMessage);
     };
-    $2("rigFollow").onchange = () => {
-      $2("followTone").checked = $2("rigFollow").checked;
-      $2("followTone").onchange();
-      setMessage($2("rigFollow").checked ? "Following song tones." : manualMessage);
-    };
-    $2("editRig").onclick = $2("showRig").onclick = open;
     $2("rigClose").onclick = () => dialog.close();
-    $2("rigName").oninput = () => $2("toneName").value = $2("rigName").value;
     $2("rigName").onkeydown = (e) => {
       if (e.key === "Enter") $2("rigSave").click();
     };
@@ -2752,11 +3203,18 @@
   }
 
   // src/amps.js
-  function mountAmps($2, update) {
-    const menu = $2("amp"), rack = $2("ampControls"), saved = $2("savedTone"), rigSaved = $2("rigSaved");
+  function mountAmps($2, update, stopPreview) {
+    const menu = $2("amp"), rack = $2("ampControls"), saved = $2("rigSaved"), dialog = $2("rigDialog");
     const tonesKey2 = storageKey("tones-v1");
     const ids = ["drive", "tone", "echo", "delay"];
+    const followBox = $2("followTone"), manualBox = $2("manualTone");
+    const status2 = $2("toneStatus");
     let presets = [], rig = makeRig(), node2, signature = "";
+    let song, clock3 = 0, preview2 = null, playingIndex = -1, selected = -1, external = false;
+    let manualPreset, editing, saving = false, dirty = false, beforeEdit;
+    const start = gearFor("Amp_AT20");
+    rig.gear.Amp = makeDevice(start.key);
+    rig.gear.Cabinet = makeDevice(start.cabinet);
     try {
       presets = readTones(localStorage);
       const trim = localStorage.getItem(storageKey("input-trim"));
@@ -2764,26 +3222,109 @@
     } catch {
     }
     for (const [i, m] of models.entries()) menu.add(new Option(m.name, String(i)));
-    function mode(on) {
-      $2("rigFollow").checked = on;
-      if (!on) {
-        saved.value = rigSaved.value = "";
-      }
-    }
-    const follower = songFollower($2, models, (_, tone, event) => {
-      rig = makeRig(tone);
+    const snapshot2 = () => ({ name: rig.name, rig: structuredClone(rig), fx: ids.map((id2) => $2(id2).value) });
+    const setFx = (fx) => {
+      ids.forEach((id2, i) => $2(id2).value = fx[i]);
+      $2("preset").value = { "0,55,0,280": "clean", "30,38,8,210": "crunch", "60,45,25,360": "lead" }[fx.join(",")] || "";
+    };
+    function loadEvent(event) {
+      rig = event.preset ? restoreRig({ name: event.name, rig: event.preset.rig }) : makeRig(event.tone);
       rig.name = event.name;
-      saved.value = rigSaved.value = "";
-      $2("toneName").value = $2("rigName").value = "";
+      setFx(event.preset?.fx || defaultFx);
+      saved.value = "";
+      $2("rigName").value = "";
+      dirty = false;
       refresh();
-    }, mode);
+    }
+    const follower = songFollower($2, models, (_, tone, event) => loadEvent(event));
+    const panel = tonePanel($2, follower.timeline, choose);
+    const timeline = panel.eventsFor;
+    const following = () => followBox.checked && !!song && !!timeline(song).length;
+    const activeEvent = () => song && timeline(song)[selected];
+    function sync(next, time) {
+      const events = timeline(next);
+      if (song !== next) {
+        if (song && !timeline(song).length && !external) manualPreset = snapshot2();
+        song = next;
+        preview2 = null;
+        dirty = false;
+        follower.reset();
+        if (!events.length && manualPreset && followBox.checked && !external) restoreManual();
+      }
+      clock3 = time;
+      playingIndex = indexAt(events, time);
+      selected = following() || external ? preview2 ?? playingIndex : -1;
+      if (!editing && !external && following()) follower.follow(song, events[selected]?.time ?? time, events);
+      panel.update(song, events, selected, playingIndex, external);
+      return events;
+    }
+    function setMode(on) {
+      if (external || editing) return;
+      if (on && manualBox.checked) manualPreset = snapshot2();
+      preview2 = null;
+      dirty = false;
+      followBox.checked = on;
+      manualBox.checked = !on;
+      follower.reset();
+      if (!on) {
+        if (!manualPreset) manualPreset = snapshot2();
+        restoreManual();
+      }
+      if (song) sync(song, clock3);
+    }
+    function restoreManual() {
+      rig = restoreRig(manualPreset);
+      setFx(manualPreset.fx);
+      $2("rigName").value = rig.name === "Manual tone" ? "" : rig.name;
+      saved.value = "";
+      refresh();
+    }
+    function choose(i) {
+      if (!song || !timeline(song)[i] || editing || $2("deck").hidden || $2("deck").inert) return;
+      stopPreview();
+      if (!external && !followBox.checked) setMode(true);
+      preview2 = i;
+      if (i !== selected) follower.reset();
+      sync(song, clock3);
+      panel.reveal(true);
+    }
+    function resetPreview() {
+      if (preview2 === null && !dirty) return;
+      preview2 = null;
+      dirty = false;
+      follower.reset();
+      if (song) sync(song, clock3);
+    }
+    function setExternal() {
+      external = $2("externalRig").checked;
+      follower.bypass(external);
+      preview2 = null;
+      dirty = false;
+      $2("monitorText").textContent = external ? "Hear direct input" : "Hear processed guitar";
+      $2("trimGroup").hidden = external;
+      $2("directNotice").hidden = !external;
+      $2("deck").classList.toggle("direct-input", external);
+      for (const el of document.querySelectorAll("#deck .amp-panel,#deck .fx-panel")) el.inert = external;
+      manualBox.disabled = external;
+      if (song) {
+        if (!external && !timeline(song).length && manualPreset) restoreManual();
+        sync(song, clock3);
+      }
+      update();
+    }
+    function edited() {
+      if (following()) {
+        dirty = true;
+        if (!editing) status2.textContent = "Unsaved changes \xB7 Edit tone to save";
+      } else manualPreset = snapshot2();
+    }
     function ampControls() {
       const g = rig.gear.Amp;
       const current = ampIndex(g?.key);
       menu.value = current >= 0 ? String(current) : "";
       renderDials(rack, gearFor(g?.key), g, () => {
-        follower.manual();
         g.bypass = false;
+        edited();
         updateOnOff();
         editor.refresh();
         update();
@@ -2791,33 +3332,31 @@
     }
     function updateOnOff() {
       const button2 = $2("ampPower"), amp = rig.gear.Amp;
-      if (!button2) return;
       button2.disabled = !gearFor(amp?.key);
       button2.title = amp && !amp.bypass ? "Bypass amp" : "Enable amp";
       button2.setAttribute("aria-pressed", String(!!amp && !amp.bypass));
       rack.classList.toggle("bypassed", !!amp?.bypass);
     }
     function face2() {
-      if (!$2("effectStrip")) return;
       updateOnOff();
       const cabinet = rig.gear.Cabinet;
       const label3 = gearFor(cabinet?.key)?.name || cabinet?.key || "Add cabinet";
       $2("cabinetFace").textContent = label3;
       $2("cabinetFace").title = "Cabinet \xB7 " + label3 + (cabinet?.bypass ? " (bypassed)" : "");
       $2("cabinetFace").classList.toggle("bypassed", !!cabinet?.bypass);
-      renderEffects($2("effectStrip"), rig.gear, editor.open, bypass);
+      renderEffects($2("effectStrip"), rig.gear, open, bypass);
     }
     function bypass(slot) {
       const g = rig.gear[slot];
       if (!g || !gearFor(g.key)) return;
-      follower.manual();
       g.bypass = !g.bypass;
+      edited();
       face2();
       editor.refresh();
       update();
     }
     const editor = mountRigEditor($2, () => rig, (slot) => {
-      follower.manual();
+      edited();
       if (slot === "Amp") ampControls();
       face2();
       editor.summary();
@@ -2830,57 +3369,122 @@
       update();
     }
     function list() {
-      for (const parent of [saved, rigSaved]) {
-        parent.replaceChildren(new Option("Load a saved tone", ""));
-        presets.forEach((p, i) => parent.add(new Option(p.name, String(i))));
-        parent.disabled = !presets.length;
-      }
+      saved.replaceChildren(new Option("Load a saved tone", ""));
+      presets.forEach((p, i) => saved.add(new Option(p.name, String(i))));
+      saved.disabled = !presets.length;
     }
-    list();
-    function save(field) {
-      const name = field.value.trim();
+    function saveManual() {
+      const name = $2("rigName").value.trim();
       if (!name) {
-        field.focus();
+        $2("rigName").focus();
         editor.setMessage("Enter a name for your tone.");
         return;
       }
-      const item = { name, rig: structuredClone(rig), fx: ids.map((id2) => $2(id2).value) };
       try {
+        const item = { ...snapshot2(), name };
+        item.rig.name = name;
         const next = [item, ...readTones(localStorage).filter((p) => p.name !== name)];
         localStorage.setItem(tonesKey2, JSON.stringify(next));
         presets = next;
         list();
-        if (!$2("followTone").checked) {
-          rig.name = name;
-          $2("rigTitle").textContent = name;
-        }
-        saved.value = rigSaved.value = "0";
-        $2("toneName").value = $2("rigName").value = name;
-        $2("saveStatus").textContent = "Saved on this device.";
+        rig.name = name;
+        manualPreset = item;
+        $2("rigTitle").textContent = name;
+        saved.value = "0";
         editor.setMessage("Saved \u201C" + name + "\u201D on this device.");
       } catch {
-        $2("saveStatus").textContent = "Browser storage unavailable.";
         editor.setMessage("Could not save. Check browser storage.");
       }
     }
     function load(index) {
       const p = presets[index];
-      if (!p) return;
-      follower.manual();
+      if (!p || editing) return;
       rig = restoreRig(p);
-      saved.value = rigSaved.value = index;
-      $2("toneName").value = $2("rigName").value = p.name;
-      ids.forEach((id2, i) => $2(id2).value = p.fx[i]);
-      $2("preset").value = { "0,55,0,280": "clean", "30,38,8,210": "crunch", "60,45,25,360": "lead" }[p.fx.join(",")] || "";
+      setFx(p.fx);
+      $2("rigName").value = p.name;
+      manualPreset = snapshot2();
       refresh();
       editor.setMessage("Loaded \u201C" + p.name + "\u201D.");
     }
-    $2("saveTone").onclick = () => save($2("toneName"));
-    $2("rigSave").onclick = () => save($2("rigName"));
+    function open(slot) {
+      if (external || dialog.open) return;
+      stopPreview();
+      editing = following() ? panel.context(song, activeEvent()) : null;
+      if (editing) {
+        beforeEdit = snapshot2();
+        if (!dirty) loadEvent(editing.event);
+        const { matches, event, range, section, part: part2, hint } = editing;
+        $2("rigContext").textContent = "Song tone \xB7 " + part2;
+        $2("rigScope").textContent = section + " \xB7 " + range;
+        $2("matchLabel").hidden = matches.length < 2;
+        $2("matchText").textContent = "Apply to all " + matches.length + " sections using this tone in this arrangement";
+        $2("sameTone").checked = false;
+        $2("restoreTone").textContent = "Restore original";
+        $2("restoreTone").hidden = !event.preset;
+        $2("saveLocation").textContent = hint;
+      } else {
+        $2("rigContext").textContent = "Manual tone chain";
+        $2("rigScope").textContent = "One tone for the entire song";
+        $2("saveLocation").textContent = "Saved on this device";
+      }
+      editor.open(slot, !!editing);
+    }
+    function finishEdit() {
+      if (!editing) return;
+      editing = null;
+      dirty = false;
+      follower.reset();
+      if (activeEvent()?.id < 0 && !activeEvent()?.preset) {
+        rig = restoreRig(beforeEdit);
+        setFx(beforeEdit.fx);
+        refresh();
+      }
+      beforeEdit = null;
+      sync(song, clock3);
+    }
+    async function persist(restore = false) {
+      if (!editing || saving) return;
+      const all = $2("sameTone").checked;
+      const count = all ? editing.matches.length : 1;
+      const preset = restore ? null : snapshot2();
+      saving = true;
+      dialog.setAttribute("aria-busy", "true");
+      for (const el of dialog.children) el.inert = true;
+      editor.setMessage("Saving tone\u2026");
+      try {
+        const result = await editing.save(all, preset);
+        dialog.close();
+        finishEdit();
+        status2.textContent = (restore ? "Restored " : "Updated ") + count + " section" + (count === 1 ? "" : "s") + " \xB7 " + result.message;
+      } catch (error) {
+        editor.setMessage(error.name === "AbortError" ? "Save cancelled. Your edits are still here." : error.message);
+      } finally {
+        saving = false;
+        dialog.removeAttribute("aria-busy");
+        for (const el of dialog.children) el.inert = false;
+      }
+    }
+    dialog.addEventListener("cancel", (e) => {
+      if (saving) e.preventDefault();
+    });
+    dialog.addEventListener("close", finishEdit);
+    $2("sameTone").onchange = () => {
+      if (!editing) return;
+      $2("restoreTone").hidden = !editing.event.preset && !($2("sameTone").checked && editing.matches.some((e) => e.preset));
+      $2("restoreTone").textContent = $2("sameTone").checked ? "Restore all matches" : "Restore original";
+    };
+    $2("saveOverride").onclick = () => persist();
+    $2("restoreTone").onclick = () => persist(true);
+    $2("rigSave").onclick = saveManual;
     saved.onchange = () => load(saved.value);
-    rigSaved.onchange = () => load(rigSaved.value);
+    $2("ampPower").onclick = () => bypass("Amp");
+    $2("cabinetFace").onclick = () => open("Cabinet");
+    $2("editSongTone").onclick = () => open("Amp");
+    $2("showRig").onclick = () => open();
+    followBox.onchange = () => setMode(true);
+    manualBox.onchange = () => setMode(false);
+    $2("externalRig").onchange = setExternal;
     menu.onchange = () => {
-      follower.manual();
       const model = models[menu.value];
       if (model) {
         const associated = gearFor(rig.gear.Amp?.key)?.cabinet;
@@ -2891,7 +3495,21 @@
         delete rig.gear.Amp;
         delete rig.gear.Cabinet;
       }
+      edited();
       refresh();
+    };
+    for (const id2 of ids) $2(id2).oninput = () => {
+      $2("preset").value = "";
+      edited();
+      update();
+    };
+    $2("preset").onchange = () => {
+      const values = { clean: defaultFx, crunch: [30, 38, 8, 210], lead: [60, 45, 25, 360] }[$2("preset").value];
+      if (values) {
+        setFx(values);
+        edited();
+        update();
+      }
     };
     $2("inputTrim").oninput = () => {
       editor.summary();
@@ -2914,18 +3532,18 @@
         node2 = null;
       }
     }
-    editor.summary();
+    list();
+    refresh();
+    setExternal();
     return {
-      ...follower,
       disconnect,
-      mountFace() {
-        const start = gearFor("Amp_AT20");
-        rig.gear.Amp = makeDevice(start.key);
-        rig.gear.Cabinet = makeDevice(start.cabinet);
-        $2("ampPower").onclick = () => bypass("Amp");
-        $2("cabinetFace").onclick = () => editor.open("Cabinet");
-        refresh();
-      },
+      timeline,
+      attach: panel.attach,
+      follow: sync,
+      choose,
+      resetPreview,
+      selected: () => selected,
+      reveal: () => panel.reveal(),
       connect(ctx2, input, output) {
         const config = patch();
         signature = JSON.stringify(config);
@@ -2956,6 +3574,63 @@
         node2.port.postMessage(config);
       }
     };
+  }
+
+  // src/monitor-route.js
+  function monitorRoute(ctx2, meter2, master2, amps2) {
+    let rack, external;
+    function clear() {
+      meter2.disconnect();
+      if (rack) {
+        amps2.disconnect();
+        for (const node2 of Object.values(rack)) node2.disconnect();
+        rack = null;
+      }
+    }
+    function route(direct) {
+      if (external === direct) return;
+      clear();
+      if (direct) {
+        meter2.connect(master2);
+      } else {
+        const filter = ctx2.createBiquadFilter(), echo = ctx2.createDelay(1);
+        const feedback = ctx2.createGain(), wet = ctx2.createGain(), limiter = ctx2.createWaveShaper();
+        rack = { filter, echo, feedback, wet, limiter };
+        filter.type = "lowpass";
+        filter.Q.value = -3;
+        feedback.gain.value = 0.28;
+        wet.gain.value = 0;
+        const curve = new Float32Array(4097);
+        for (let i = 0; i < curve.length; i++) {
+          const v = i / 2048 - 1;
+          curve[i] = Math.abs(v) < 0.8 ? v : Math.sign(v) * (0.8 + 0.18 * Math.tanh((Math.abs(v) - 0.8) / 0.18));
+        }
+        limiter.curve = curve;
+        limiter.oversample = "none";
+        amps2.connect(ctx2, meter2, filter);
+        filter.connect(limiter);
+        filter.connect(echo);
+        echo.connect(feedback);
+        feedback.connect(echo);
+        echo.connect(wet);
+        wet.connect(limiter);
+        limiter.connect(master2);
+      }
+      external = direct;
+    }
+    function apply($2) {
+      const now = ctx2.currentTime;
+      route($2("externalRig").checked);
+      master2.gain.setTargetAtTime($2("monitor").checked ? +$2("output").value / 100 : 0, now, 0.015);
+      if (external) return;
+      amps2.apply();
+      const { filter, echo, wet } = rack;
+      const brightness = +$2("tone").value;
+      filter.frequency.setTargetAtTime(Math.min(ctx2.sampleRate * 0.47, brightness <= 55 ? 1e3 * 15 ** (brightness / 55) : 15e3 + (brightness - 55) * 160), now, 0.02);
+      echo.delayTime.setTargetAtTime(+$2("delay").value / 1e3, now, 0.04);
+      wet.gain.setTargetAtTime(+$2("echo").value / 100, now, 0.02);
+    }
+    return { apply, disconnect: clear };
   }
 
   // src/song-data.js
@@ -3025,14 +3700,14 @@
   }
 
   // src/spacing-control.js
-  var format = (value) => value.toFixed(2) + "\xD7";
+  var format2 = (value) => value.toFixed(2) + "\xD7";
   function mountSpacing($2, apply) {
     const slider = $2("noteSpacing"), marker = $2("spacingMarker"), reset = $2("spacingReset"), out = $2("spacingValue");
     let chart, range;
     function setValue() {
       const value = slider.valueAsNumber;
       const atDefault = value === range.value;
-      out.value = format(value);
+      out.value = format2(value);
       slider.setAttribute("aria-valuetext", out.value + (atDefault ? " (default)" : ""));
       reset.classList.toggle("at-default", atDefault);
       apply(atDefault ? "song" : value);
@@ -3047,9 +3722,9 @@
       slider.value = value;
       const percent2 = (value - min) / (max - min);
       marker.style.left = "calc(" + percent2 * 100 + "% + " + (1 - 2 * percent2) * 7 + "px)";
-      const description = (density == null ? "Fallback default" : "Song default") + " \xB7 " + format(value);
+      const description = (density == null ? "Fallback default" : "Song default") + " \xB7 " + format2(value);
       reset.title = reset.ariaLabel = "Reset note spacing to " + description.toLowerCase();
-      slider.title = description + " \xB7 " + format(min) + " to " + format(max);
+      slider.title = description + " \xB7 " + format2(min) + " to " + format2(max);
       marker.title = description;
       setValue();
     }
@@ -6596,7 +7271,7 @@
      * @param {number} [anisotropy=Texture.DEFAULT_ANISOTROPY] - The anisotropy value.
      * @param {string} [colorSpace=NoColorSpace] - The color space.
      */
-    constructor(image = _Texture.DEFAULT_IMAGE, mapping = _Texture.DEFAULT_MAPPING, wrapS = ClampToEdgeWrapping, wrapT = ClampToEdgeWrapping, magFilter = LinearFilter, minFilter = LinearMipmapLinearFilter, format2 = RGBAFormat, type = UnsignedByteType, anisotropy = _Texture.DEFAULT_ANISOTROPY, colorSpace = NoColorSpace) {
+    constructor(image = _Texture.DEFAULT_IMAGE, mapping = _Texture.DEFAULT_MAPPING, wrapS = ClampToEdgeWrapping, wrapT = ClampToEdgeWrapping, magFilter = LinearFilter, minFilter = LinearMipmapLinearFilter, format3 = RGBAFormat, type = UnsignedByteType, anisotropy = _Texture.DEFAULT_ANISOTROPY, colorSpace = NoColorSpace) {
       super();
       this.isTexture = true;
       Object.defineProperty(this, "id", { value: _textureId++ });
@@ -6611,7 +7286,7 @@
       this.magFilter = magFilter;
       this.minFilter = minFilter;
       this.anisotropy = anisotropy;
-      this.format = format2;
+      this.format = format3;
       this.internalFormat = null;
       this.type = type;
       this.offset = new Vector2(0, 0);
@@ -8727,27 +9402,27 @@
      * @param {Object3D} object - The 3D object to add.
      * @return {Object3D} A reference to this instance.
      */
-    add(object) {
+    add(object2) {
       if (arguments.length > 1) {
         for (let i = 0; i < arguments.length; i++) {
           this.add(arguments[i]);
         }
         return this;
       }
-      if (object === this) {
-        console.error("THREE.Object3D.add: object can't be added as a child of itself.", object);
+      if (object2 === this) {
+        console.error("THREE.Object3D.add: object can't be added as a child of itself.", object2);
         return this;
       }
-      if (object && object.isObject3D) {
-        object.removeFromParent();
-        object.parent = this;
-        this.children.push(object);
-        object.dispatchEvent(_addedEvent);
-        _childaddedEvent.child = object;
+      if (object2 && object2.isObject3D) {
+        object2.removeFromParent();
+        object2.parent = this;
+        this.children.push(object2);
+        object2.dispatchEvent(_addedEvent);
+        _childaddedEvent.child = object2;
         this.dispatchEvent(_childaddedEvent);
         _childaddedEvent.child = null;
       } else {
-        console.error("THREE.Object3D.add: object not an instance of THREE.Object3D.", object);
+        console.error("THREE.Object3D.add: object not an instance of THREE.Object3D.", object2);
       }
       return this;
     }
@@ -8760,19 +9435,19 @@
      * @param {Object3D} object - The 3D object to remove.
      * @return {Object3D} A reference to this instance.
      */
-    remove(object) {
+    remove(object2) {
       if (arguments.length > 1) {
         for (let i = 0; i < arguments.length; i++) {
           this.remove(arguments[i]);
         }
         return this;
       }
-      const index = this.children.indexOf(object);
+      const index = this.children.indexOf(object2);
       if (index !== -1) {
-        object.parent = null;
+        object2.parent = null;
         this.children.splice(index, 1);
-        object.dispatchEvent(_removedEvent);
-        _childremovedEvent.child = object;
+        object2.dispatchEvent(_removedEvent);
+        _childremovedEvent.child = object2;
         this.dispatchEvent(_childremovedEvent);
         _childremovedEvent.child = null;
       }
@@ -8811,20 +9486,20 @@
      * @param {Object3D} object - The 3D object to attach.
      * @return {Object3D} A reference to this instance.
      */
-    attach(object) {
+    attach(object2) {
       this.updateWorldMatrix(true, false);
       _m1$1.copy(this.matrixWorld).invert();
-      if (object.parent !== null) {
-        object.parent.updateWorldMatrix(true, false);
-        _m1$1.multiply(object.parent.matrixWorld);
+      if (object2.parent !== null) {
+        object2.parent.updateWorldMatrix(true, false);
+        _m1$1.multiply(object2.parent.matrixWorld);
       }
-      object.applyMatrix4(_m1$1);
-      object.removeFromParent();
-      object.parent = this;
-      this.children.push(object);
-      object.updateWorldMatrix(false, true);
-      object.dispatchEvent(_addedEvent);
-      _childaddedEvent.child = object;
+      object2.applyMatrix4(_m1$1);
+      object2.removeFromParent();
+      object2.parent = this;
+      this.children.push(object2);
+      object2.updateWorldMatrix(false, true);
+      object2.dispatchEvent(_addedEvent);
+      _childaddedEvent.child = object2;
       this.dispatchEvent(_childaddedEvent);
       _childaddedEvent.child = null;
       return this;
@@ -8861,9 +9536,9 @@
       if (this[name] === value) return this;
       for (let i = 0, l = this.children.length; i < l; i++) {
         const child = this.children[i];
-        const object = child.getObjectByProperty(name, value);
-        if (object !== void 0) {
-          return object;
+        const object2 = child.getObjectByProperty(name, value);
+        if (object2 !== void 0) {
+          return object2;
         }
       }
       return void 0;
@@ -9076,57 +9751,57 @@
           generator: "Object3D.toJSON"
         };
       }
-      const object = {};
-      object.uuid = this.uuid;
-      object.type = this.type;
-      if (this.name !== "") object.name = this.name;
-      if (this.castShadow === true) object.castShadow = true;
-      if (this.receiveShadow === true) object.receiveShadow = true;
-      if (this.visible === false) object.visible = false;
-      if (this.frustumCulled === false) object.frustumCulled = false;
-      if (this.renderOrder !== 0) object.renderOrder = this.renderOrder;
-      if (Object.keys(this.userData).length > 0) object.userData = this.userData;
-      object.layers = this.layers.mask;
-      object.matrix = this.matrix.toArray();
-      object.up = this.up.toArray();
-      if (this.matrixAutoUpdate === false) object.matrixAutoUpdate = false;
+      const object2 = {};
+      object2.uuid = this.uuid;
+      object2.type = this.type;
+      if (this.name !== "") object2.name = this.name;
+      if (this.castShadow === true) object2.castShadow = true;
+      if (this.receiveShadow === true) object2.receiveShadow = true;
+      if (this.visible === false) object2.visible = false;
+      if (this.frustumCulled === false) object2.frustumCulled = false;
+      if (this.renderOrder !== 0) object2.renderOrder = this.renderOrder;
+      if (Object.keys(this.userData).length > 0) object2.userData = this.userData;
+      object2.layers = this.layers.mask;
+      object2.matrix = this.matrix.toArray();
+      object2.up = this.up.toArray();
+      if (this.matrixAutoUpdate === false) object2.matrixAutoUpdate = false;
       if (this.isInstancedMesh) {
-        object.type = "InstancedMesh";
-        object.count = this.count;
-        object.instanceMatrix = this.instanceMatrix.toJSON();
-        if (this.instanceColor !== null) object.instanceColor = this.instanceColor.toJSON();
+        object2.type = "InstancedMesh";
+        object2.count = this.count;
+        object2.instanceMatrix = this.instanceMatrix.toJSON();
+        if (this.instanceColor !== null) object2.instanceColor = this.instanceColor.toJSON();
       }
       if (this.isBatchedMesh) {
-        object.type = "BatchedMesh";
-        object.perObjectFrustumCulled = this.perObjectFrustumCulled;
-        object.sortObjects = this.sortObjects;
-        object.drawRanges = this._drawRanges;
-        object.reservedRanges = this._reservedRanges;
-        object.geometryInfo = this._geometryInfo.map((info) => ({
+        object2.type = "BatchedMesh";
+        object2.perObjectFrustumCulled = this.perObjectFrustumCulled;
+        object2.sortObjects = this.sortObjects;
+        object2.drawRanges = this._drawRanges;
+        object2.reservedRanges = this._reservedRanges;
+        object2.geometryInfo = this._geometryInfo.map((info) => ({
           ...info,
           boundingBox: info.boundingBox ? info.boundingBox.toJSON() : void 0,
           boundingSphere: info.boundingSphere ? info.boundingSphere.toJSON() : void 0
         }));
-        object.instanceInfo = this._instanceInfo.map((info) => ({ ...info }));
-        object.availableInstanceIds = this._availableInstanceIds.slice();
-        object.availableGeometryIds = this._availableGeometryIds.slice();
-        object.nextIndexStart = this._nextIndexStart;
-        object.nextVertexStart = this._nextVertexStart;
-        object.geometryCount = this._geometryCount;
-        object.maxInstanceCount = this._maxInstanceCount;
-        object.maxVertexCount = this._maxVertexCount;
-        object.maxIndexCount = this._maxIndexCount;
-        object.geometryInitialized = this._geometryInitialized;
-        object.matricesTexture = this._matricesTexture.toJSON(meta);
-        object.indirectTexture = this._indirectTexture.toJSON(meta);
+        object2.instanceInfo = this._instanceInfo.map((info) => ({ ...info }));
+        object2.availableInstanceIds = this._availableInstanceIds.slice();
+        object2.availableGeometryIds = this._availableGeometryIds.slice();
+        object2.nextIndexStart = this._nextIndexStart;
+        object2.nextVertexStart = this._nextVertexStart;
+        object2.geometryCount = this._geometryCount;
+        object2.maxInstanceCount = this._maxInstanceCount;
+        object2.maxVertexCount = this._maxVertexCount;
+        object2.maxIndexCount = this._maxIndexCount;
+        object2.geometryInitialized = this._geometryInitialized;
+        object2.matricesTexture = this._matricesTexture.toJSON(meta);
+        object2.indirectTexture = this._indirectTexture.toJSON(meta);
         if (this._colorsTexture !== null) {
-          object.colorsTexture = this._colorsTexture.toJSON(meta);
+          object2.colorsTexture = this._colorsTexture.toJSON(meta);
         }
         if (this.boundingSphere !== null) {
-          object.boundingSphere = this.boundingSphere.toJSON();
+          object2.boundingSphere = this.boundingSphere.toJSON();
         }
         if (this.boundingBox !== null) {
-          object.boundingBox = this.boundingBox.toJSON();
+          object2.boundingBox = this.boundingBox.toJSON();
         }
       }
       function serialize(library2, element2) {
@@ -9138,16 +9813,16 @@
       if (this.isScene) {
         if (this.background) {
           if (this.background.isColor) {
-            object.background = this.background.toJSON();
+            object2.background = this.background.toJSON();
           } else if (this.background.isTexture) {
-            object.background = this.background.toJSON(meta).uuid;
+            object2.background = this.background.toJSON(meta).uuid;
           }
         }
         if (this.environment && this.environment.isTexture && this.environment.isRenderTargetTexture !== true) {
-          object.environment = this.environment.toJSON(meta).uuid;
+          object2.environment = this.environment.toJSON(meta).uuid;
         }
       } else if (this.isMesh || this.isLine || this.isPoints) {
-        object.geometry = serialize(meta.geometries, this.geometry);
+        object2.geometry = serialize(meta.geometries, this.geometry);
         const parameters = this.geometry.parameters;
         if (parameters !== void 0 && parameters.shapes !== void 0) {
           const shapes = parameters.shapes;
@@ -9162,11 +9837,11 @@
         }
       }
       if (this.isSkinnedMesh) {
-        object.bindMode = this.bindMode;
-        object.bindMatrix = this.bindMatrix.toArray();
+        object2.bindMode = this.bindMode;
+        object2.bindMatrix = this.bindMatrix.toArray();
         if (this.skeleton !== void 0) {
           serialize(meta.skeletons, this.skeleton);
-          object.skeleton = this.skeleton.uuid;
+          object2.skeleton = this.skeleton.uuid;
         }
       }
       if (this.material !== void 0) {
@@ -9175,22 +9850,22 @@
           for (let i = 0, l = this.material.length; i < l; i++) {
             uuids.push(serialize(meta.materials, this.material[i]));
           }
-          object.material = uuids;
+          object2.material = uuids;
         } else {
-          object.material = serialize(meta.materials, this.material);
+          object2.material = serialize(meta.materials, this.material);
         }
       }
       if (this.children.length > 0) {
-        object.children = [];
+        object2.children = [];
         for (let i = 0; i < this.children.length; i++) {
-          object.children.push(this.children[i].toJSON(meta).object);
+          object2.children.push(this.children[i].toJSON(meta).object);
         }
       }
       if (this.animations.length > 0) {
-        object.animations = [];
+        object2.animations = [];
         for (let i = 0; i < this.animations.length; i++) {
           const animation = this.animations[i];
-          object.animations.push(serialize(meta.animations, animation));
+          object2.animations.push(serialize(meta.animations, animation));
         }
       }
       if (isRootObject) {
@@ -9211,7 +9886,7 @@
         if (animations.length > 0) output.animations = animations;
         if (nodes.length > 0) output.nodes = nodes;
       }
-      output.object = object;
+      output.object = object2;
       return output;
       function extractFromCache(cache) {
         const values = [];
@@ -10344,8 +11019,8 @@
     }
     return Array.prototype.slice.call(array);
   }
-  function isTypedArray(object) {
-    return ArrayBuffer.isView(object) && !(object instanceof DataView);
+  function isTypedArray(object2) {
+    return ArrayBuffer.isView(object2) && !(object2 instanceof DataView);
   }
   var Interpolant = class {
     /**
@@ -13501,8 +14176,7 @@
   // src/app.js
   var speakerInput = createSpeakerInput();
   var $ = (id2) => document.getElementById(id2);
-  rememberAudio($);
-  var amps = mountAmps($, applyEffects);
+  var amps;
   var retainSongData = mountSongData();
   var syncSpacing = mountSpacing($, (value) => highway?.setSpacing(value));
   var standard = [40, 45, 50, 55, 59, 64];
@@ -13513,11 +14187,7 @@
   var splitter;
   var meter;
   var pre;
-  var toneFilter;
-  var echoNode;
-  var feedback;
-  var wet;
-  var limiter;
+  var monitor;
   var master;
   var audioBuffer;
   var player;
@@ -13560,13 +14230,34 @@
   });
   var countdown = countIn($("highwayView"), startPlayback);
   var hasPlayed = false;
-  function clock() {
-    return playing ? position + (ctx.currentTime - started) : position;
+  var sourceLoop = null;
+  function clock2() {
+    return playing ? loopTime(position + (ctx.currentTime - started), sourceLoop) : position;
   }
+  function setSourceLoop(source2, range) {
+    sourceLoop = range;
+    if (range) {
+      source2.loopStart = range.a;
+      source2.loopEnd = range.b;
+    }
+    source2.loop = !!range;
+  }
+  function loopChanged() {
+    const range = activeLoop($, arrangement.duration), now = clock2();
+    if (range && (now < range.a || now >= range.b)) {
+      seek(range.a);
+      return;
+    }
+    if (!playing) return;
+    position = now;
+    started = ctx.currentTime;
+    setSourceLoop(player, range);
+  }
+  for (const id2 of ["loop", "loopA", "loopB"]) $(id2).onchange = loopChanged;
   function pause() {
     countdown.cancel();
     if (!playing) return;
-    position = clock();
+    position = clock2();
     playing = false;
     if (player) {
       player.onended = null;
@@ -13583,16 +14274,16 @@
     if (playing || !audioBuffer) return;
     audition.stop();
     deck.hide();
-    if (position >= arrangement.duration - 2e-3) position = 0;
+    const range = activeLoop($, arrangement.duration);
+    if (range) {
+      if (position < range.a || position >= range.b) position = range.a;
+    } else if (position >= arrangement.duration - 2e-3) position = 0;
     const next = ctx.createBufferSource();
     next.buffer = audioBuffer;
     next.connect(backingGain);
+    setSourceLoop(next, range);
     next.onended = () => {
       if (player !== next || !playing) return;
-      if ($("loop").checked && +$("loopB").value >= arrangement.duration - 0.05 && +$("loopA").value < arrangement.duration - 0.25) {
-        seek(+$("loopA").value);
-        return;
-      }
       pause();
       position = 0;
       hasPlayed = false;
@@ -13606,6 +14297,7 @@
     deck.playing(true);
   }
   function preview(t) {
+    amps.resetPreview();
     position = Math.max(0, Math.min(arrangement.duration, t));
   }
   function seek(t) {
@@ -13655,6 +14347,7 @@
     $("tuningLabel").textContent = tuning.every((n) => n === 0) ? "STANDARD TUNING" : tuning.map((n) => (n > 0 ? "+" : "") + n).join(" / ");
     if (next.capo > 0) $("tuningLabel").textContent += " \xB7 CAPO " + next.capo;
     syncSpacing(next, authoredDensity(next.dynamicVisualDensity));
+    amps.follow(arrangement, clock2());
   }
   async function togglePlayback() {
     if (busy || strip.scrubbing() || deck.loading()) return;
@@ -13678,13 +14371,10 @@
   }
   $("play").onclick = togglePlayback;
   $("restart").onclick = () => {
-    if (!busy && !deck.loading() && !strip.scrubbing()) seek(0);
+    if (!busy && !deck.loading() && !strip.scrubbing()) seek(activeLoop($, arrangement.duration)?.a ?? 0);
   };
   $("arrangement").onchange = (e) => {
     if (!busy && !deck.loading()) chooseArrangement(+e.target.value);
-  };
-  $("backingVolume").oninput = (e) => {
-    if (backingGain) backingGain.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.02);
   };
   function workerTask(url, data, timeout = 6e4, awaitReady = false) {
     return new Promise((resolve, reject) => {
@@ -13727,7 +14417,7 @@
     status("Reading " + file.name + " locally\u2026");
     try {
       await context();
-      const { song, views } = await workerTask("song-worker.js", { bytes: await file.arrayBuffer(), key });
+      const { song, views, archive } = await workerTask("song-worker.js", { bytes: await file.arrayBuffer(), key });
       if (entry.needsCover) {
         entry.cover = song.cover;
         entry.needsCover = false;
@@ -13735,17 +14425,20 @@
       }
       status("Arrangements loaded. Decoding backing audio in your browser\u2026");
       let decoded, clip;
+      const configuration = openToneFile(entry, archive);
       try {
         [decoded, clip] = await Promise.all([decodeAudio(song.wem), song.previewWem ? decodeAudio(song.previewWem).catch(() => null) : null]);
       } catch {
         throw Error("Could not play this backing track. Choose a different song PSARC.");
       }
+      const toneFile = await configuration;
       const indices = song.arrangements.map((a, i) => i).filter((i) => !key || songKey(song.arrangements[i]) === key);
       if (!indices.length) throw Error("Song unavailable. Rescan the folder.");
       arrangements = indices.map((i) => song.arrangements[i]);
       audioBuffer = decoded;
       alignDurations(arrangements, audioBuffer.duration);
       retainSongData(file, song);
+      amps.attach(arrangements, toneFile);
       $("arrangement").replaceChildren(...choiceLabels(arrangements).map((name, i) => new Option(name, i)));
       arrangements.forEach((a, i) => {
         preparePart(a, views[indices[i]]);
@@ -13781,10 +14474,11 @@
   }
   function cleanupInput() {
     speakerInput.disconnect();
-    amps.disconnect();
+    monitor?.disconnect();
+    monitor = null;
     connected = false;
     stream?.getTracks().forEach((t) => t.stop());
-    [source, splitter, meter, pre, toneFilter, echoNode, feedback, wet, limiter, master].forEach((n) => {
+    [source, splitter, meter, pre, master].forEach((n) => {
       try {
         n?.disconnect();
       } catch {
@@ -13795,7 +14489,7 @@
       meter.port.postMessage({ dispose: true });
       meter.port.close();
     }
-    stream = source = splitter = meter = pre = toneFilter = echoNode = feedback = wet = limiter = master = null;
+    stream = source = splitter = meter = pre = master = null;
     lastMidi = null;
     $("disconnect").disabled = true;
     $("inputBadge").textContent = "OFFLINE";
@@ -13856,22 +14550,6 @@
       splitter = ctx.createChannelSplitter(2);
       pre = ctx.createGain();
       meter = new AudioWorkletNode(ctx, "guitar-meter", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit" });
-      toneFilter = ctx.createBiquadFilter();
-      toneFilter.type = "lowpass";
-      toneFilter.Q.value = -3;
-      echoNode = ctx.createDelay(1);
-      feedback = ctx.createGain();
-      feedback.gain.value = 0.28;
-      wet = ctx.createGain();
-      wet.gain.value = 0;
-      limiter = ctx.createWaveShaper();
-      const limitCurve = new Float32Array(4097);
-      for (let i = 0; i < limitCurve.length; i++) {
-        const x = i * 2 / (limitCurve.length - 1) - 1;
-        limitCurve[i] = Math.abs(x) < 0.8 ? x : Math.sign(x) * (0.8 + 0.18 * Math.tanh((Math.abs(x) - 0.8) / 0.18));
-      }
-      limiter.curve = limitCurve;
-      limiter.oversample = "none";
       master = ctx.createGain();
       master.gain.value = 0;
       source.connect(splitter);
@@ -13879,14 +14557,7 @@
       splitter.connect(pre, +$("channel").value, 0);
       pre.connect(meter);
       speakerInput.connect(ctx, pre);
-      amps.connect(ctx, meter, toneFilter);
-      toneFilter.connect(limiter);
-      toneFilter.connect(echoNode);
-      echoNode.connect(feedback);
-      feedback.connect(echoNode);
-      echoNode.connect(wet);
-      wet.connect(limiter);
-      limiter.connect(master);
+      monitor = monitorRoute(ctx, meter, master, amps);
       master.connect(ctx.destination);
       meter.port.onmessage = (e) => meterReading(e.data);
       connected = true;
@@ -13938,22 +14609,14 @@
       const unit2 = id2 === "inputTrim" ? " dB" : ["delay", "offset"].includes(id2) ? " ms" : "%";
       $(id2 + "Value").textContent = $(id2).value + unit2;
     }
-    if (!master) return;
-    amps.apply();
-    const now = ctx.currentTime;
-    const brightness = +$("tone").value;
-    toneFilter.frequency.setTargetAtTime(Math.min(ctx.sampleRate * 0.47, brightness <= 55 ? 1e3 * 15 ** (brightness / 55) : 15e3 + (brightness - 55) * 160), now, 0.02);
-    echoNode.delayTime.setTargetAtTime(+$("delay").value / 1e3, now, 0.04);
-    wet.gain.setTargetAtTime(+$("echo").value / 100, now, 0.02);
-    master.gain.setTargetAtTime($("monitor").checked ? +$("output").value / 100 : 0, now, 0.02);
+    monitor?.apply($);
   }
-  ["drive", "tone", "echo", "delay", "output", "offset", "monitor"].forEach((id2) => $(id2).oninput = applyEffects);
-  $("preset").onchange = () => {
-    if (!$("preset").value) return;
-    const values = { clean: [0, 55, 0, 280], crunch: [30, 38, 8, 210], lead: [60, 45, 25, 360] }[$("preset").value];
-    ["drive", "tone", "echo", "delay"].forEach((id2, i) => $(id2).value = values[i]);
-    applyEffects();
-  };
+  function setBackingVolume() {
+    const value = +$("backingVolume").value;
+    $("backingVolumeValue").textContent = Math.round(value * 100) + "%";
+    $("backingVolume").setAttribute("aria-valuetext", Math.round(value * 100) + "%");
+    if (backingGain) backingGain.gain.setTargetAtTime(value, ctx.currentTime, 0.02);
+  }
   function updateHits() {
     $("hitCount").textContent = "Single-note hits: " + hitSet.size;
   }
@@ -13969,7 +14632,7 @@
       $("cents").textContent = Math.abs(cents) < 5 ? "In tune" : (cents > 0 ? "+" : "") + Math.round(cents) + " cents";
       $("needle").style.left = 50 + Math.max(-48, Math.min(48, cents)) + "%";
       if (playing) {
-        const now = clock() + +$("offset").value / 1e3;
+        const now = clock2() + +$("offset").value / 1e3;
         for (let i = lowerBound(arrangement.notes, now - 0.22); i < arrangement.notes.length && arrangement.notes[i].time < now + 0.1; i++) {
           const n = arrangement.notes[i];
           if (n.chord || n.bend > 0 || n.slide >= 0 || n.slideUnpitchTo >= 0 || n.tech?.fretMute || n.tech?.palmMute || n.tech?.ignore || n.tech?.linked || n.tech?.harmonic || n.tech?.pinch || n.tech?.hammer || n.tech?.pull || n.tech?.tap || n.tech?.tremolo || n.tech?.vibrato) continue;
@@ -13998,8 +14661,16 @@
     pause,
     preview,
     seek,
-    clock,
+    clock: clock2,
+    loopChanged,
     start: startPlayback,
+    selectTone: (i) => {
+      if (!playing && !deck.loading()) {
+        deck.show();
+        amps.choose(i);
+      }
+    },
+    selectedTone: () => amps.selected(),
     duration: () => arrangement.duration,
     playing: () => playing,
     ready: () => !busy && !countdown.active() && !deck.loading() && arrangement.duration > 0
@@ -14013,12 +14684,16 @@
   function draw(frameTime = performance.now()) {
     requestAnimationFrame(draw);
     countdown.tick();
-    let time = clock();
+    let time = position;
     if (playing) {
-      const a = +$("loopA").value, b = +$("loopB").value;
-      if ($("loop").checked && Number.isFinite(a) && Number.isFinite(b) && a >= 0 && b > a + 0.25 && b <= arrangement.duration + 0.1 && time >= b) {
-        seek(a);
-        time = a;
+      const now = ctx.currentTime;
+      time = position + (now - started);
+      if (sourceLoop && time >= sourceLoop.b) {
+        time = loopTime(time, sourceLoop);
+        position = time;
+        started = now;
+        hitSet.clear();
+        updateHits();
       } else if (time >= arrangement.duration) {
         pause();
         position = 0;
@@ -14073,15 +14748,12 @@
     ctx?.close();
   });
   $("arrangement").options[0].value = "0";
-  chooseArrangement(0, true);
-  applyEffects();
   function unlockAudio() {
     if (ctx?.state === "suspended") ctx.resume().catch(() => {
     });
   }
   window.addEventListener("pointerdown", unlockAudio);
   window.addEventListener("keydown", unlockAudio);
-  connect(true);
   var fullscreenButton = $("fullscreenHighway");
   var fullscreenPanel = document.querySelector(".player-panel");
   fullscreenButton.onclick = async () => {
@@ -14102,6 +14774,8 @@
     pause,
     counting: countdown.active,
     blocked: () => busy || strip.scrubbing(),
+    onShow: () => amps?.reveal(),
+    onHide: () => amps?.resetPreview(),
     hover: () => sounds?.hover(),
     latch: () => sounds?.latch(),
     stopPreview: () => audition.stop(),
@@ -14131,7 +14805,14 @@
     }
   });
   countdown.onCancel(() => deck.show());
-  amps.mountFace();
+  rememberAudio($);
+  amps = mountAmps($, applyEffects, () => audition.stop());
+  $("backingVolume").oninput = setBackingVolume;
+  for (const id2 of ["output", "offset", "monitor"]) $(id2).oninput = applyEffects;
+  setBackingVolume();
+  chooseArrangement(0, true);
+  applyEffects();
+  connect(true);
   draw();
 })();
 /*! Bundled license information:
